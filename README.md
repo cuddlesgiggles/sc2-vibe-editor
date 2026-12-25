@@ -1,7 +1,15 @@
-# SC2 逆向工程 — 交接包
+# SC2 Vibe — 星际争霸 II 地图/单位生成 + 运行时编辑器
 
-星际争霸2（SC2）逆向：**让 Agent 直接操控银河编辑器**，不碰 GUI，直接读写
-`.SC2Map`（MPQ 容器 + 纯文本 XML 组件 + Galaxy 脚本）。
+用自然语言 brief 生成可玩的 SC2 地图/单位/技能，并以「两次进图 + Bank 断言」
+作为运行时验收；同时提供 MCP 插件和 Strata 风格的本地交互式可视化编辑器。
+
+- **自然语言 → 地图**：塔防、酒馆战棋、单一兵种、合作指挥官、自定义单位/技能。
+- **运行时优先**：不是只看 XML，必须真机连续两次进图并通过 Bank 断言。
+- **可视化编辑器**：`python analysis/sc2_editor.py visual-editor`，浏览器里改地形/放单位/撤销/验收。
+- **MPQ 安全写入**：保留既有块偏移、HET/BET、块后 MD5；原图不被覆盖。
+
+> 项目仍在快速迭代；Windows + StarCraft II 本地安装是运行时验收的前提。
+> 第三方同类项目的拆解只作为设计参考，未复制其代码或资产。
 
 ## 开箱即用（ZCode 插件）
 
@@ -18,6 +26,7 @@ junction 到 `~/.zcode/skills/`。重启 ZCode 后即可用 `sc2_vibe_*` 与
 只做冒烟用 `python install.py --check`。
 
 完整前置、第一次对话、验收口径、卸载与排错见 [QUICKSTART.md](QUICKSTART.md)。
+可视化编辑器启动方式和功能见 [references/visual-editor-v1-2026-12-25.md](references/visual-editor-v1-2026-12-25.md)。
 
 ---
 
