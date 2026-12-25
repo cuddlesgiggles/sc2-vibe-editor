@@ -1,0 +1,14 @@
+{
+  "name": "sc2-vibe",
+  "version": "1.56.0",
+  "description": "SC2 氛围编程（vibe coding）主插件：自然语言 brief -> 计划 -> 安全写入 -> 两次进图 + Bank 验收 -> 自然语言迭代。含 wave_defense 计数骨架、tower_defense 真实塔防（三种塔型、升级/卖塔、三档难度、HUD）、tavern 酒馆战棋（商店/买/卖/升酒馆/棋盘/单人对 7 个 AI（独立 100 血量/淘汰、每轮换对手）、244 张 1–6 星多单位卡（现有单位组合）、挂件/买 3 卖 3 任务/三连合并升级/每回合三选一升级池、开局七选一英雄、Terran/Swarm/Protoss 种族羁绊、晶体矿+瓦斯、投降确认、事件音效）与 single_unit 单一兵种作战（5v5 团队/9 AI/三路 6 座团队占塔/每队 4 防御塔+核心/中立 Boss（奇偶轮/高低级/成长/占塔偏向）/瓦斯池/胜利点/5 模式/Ban 3 兵种/神器能量三技能/投降确认/击杀排行榜/事件音效）。视觉氛围由 sc2-atmosphere 子模块提供。 含酒馆独立排行榜/塔防飘字；含自定义 UnitData 双写管线（地图 GameData + Mods/AgentVibe_<map>.SC2Components 本地运行时验收）；含 custom_unit 自定义单位/技能（自然语言 -> UnitData/AbilData/EffectData/ButtonData/ActorData + 自动施放演示 + 真 ActorData 复合模型挂载 + 命令卡 CButton/命名冷却 + 自定义 SoundData/WAV 音效 + Bank 验收；v1.50 起‘来一个雷兽’这类具名单位、‘20 秒后伤害增加 200’这类自然升级句也能直接实现）；含 coop_commander 合作任务/指挥官（任务简报、主/奖励目标、传讯面板、阶段推进、2 辆火车逃脱失败、Amon 核心攻坚、Mengsk/Stetmann/Tychus 三指挥官与顶栏 calldown；v1.51 起 brief 提等级/成长/精通/威望时生成 UserData 数据驱动的 15 级 Perk、3 条精通、3 种威望，脚本按 UserType 遍历应用并回读 TechTreeUpgradeCount；两轮真机验收）；v1.52 起 MPQ 新增/删除成员会按 SC2Diff 语义精确重建 HET/BET/经典哈希表（干净图先验证逐字节相同，add/delete 均两轮真机进图），apply 支持 dry-run/快照备份/回滚，可接外部 GalaxyScriptCompiler 做静态编译预检，custom_unit 支持自定义 .m3/.dds 模型/肖像/图标/缩放 recipe，新增 map-preview 俯视 PNG；v1.53 起 custom_unit 默认走带可用内部 GameData 的 runtime 模板（base5 补 GameData.xml 会触发旧 catalog e_fileCorrupt），diff 支持 --semantic 字段级 XML/文本差异，verify 对“窗口不在前台”自动重试并校验 Bank 新鲜度，replace 不再退回紧凑重排，读端支持 StormLib 加密 listfile，新增 trigger-search；v1.54 起 trigger-plan 可增删触发器 Condition/Action 节点（引用本地 FunctionDef 或自定义触发器库 include/init）并在同一次原子写入重生成 MapScript，加/删两图均两次进机+Bank 验收；v1.55 起新增地形二进制编辑（terrain-plan：顶点高度/抬升区域、cell flags、8 层纹理权重与纹理名、悬崖格、VertCol/Water/HardTile/FluffDoodad 的 patch-raw；terrain-info/vertex/cell 回读；vibe verify terrain 模式两次进图验证 ground/texture/CliffLevel）；v1.56 起新增本地 Web 交互式可视化编辑器（`sc2_editor visual-editor`，Strata 风格：可缩放俯视地图、地形高度/纹理/flags 笔刷、单位/装饰物/出生点/区域放置、对象 Inspector、统一 undo/redo、Triggers/History/Problems 面板、Ctrl+K 命令面板、深浅主题、保存另存，并内嵌 Runtime Verify 2×+Bank）；含 prompt→界面能力映射（HUD/Dialog/选英雄/三选一/占塔/Boss 条/模式/BanPick/神器/投降/排行榜/音效/合作任务），plan 写 ui_features。",
+  "author": "VibeTeam",
+  "license": "MIT",
+  "mcp": ".mcp.json",
+  "skills": [
+    "skills/sc2-vibe-editor"
+  ],
+  "entrypoints": {
+    "mcp": "server.py"
+  }
+}

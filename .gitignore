@@ -1,0 +1,44 @@
+# Local downloaded peers / research snapshots (third-party, do not publish)
+.ref/
+analysis/stormlib/
+analysis/scratch/
+analysis/gewiki_corpus/
+
+# Generated builds, test evidence, screenshots
+build/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.obj
+
+# Local agent/workspace state
+.dsh/
+.qoder/
+.workbuddy/
+.workbuddy-ai/
+.zcode/
+.team-pack.json
+
+# Downloaded/generated binary indexes
+s2c.rootfile
+
+# Probe images and ad-hoc screenshots in analysis/gui
+analysis/gui/*.png
+analysis/gui/*.tga
+analysis/gui/*.jpg
+analysis/gui/*.jpeg
+analysis/gui/*.bmp
+analysis/gui/*.log
+analysis/gui/*.txt
+analysis/gui/*.json
+analysis/gui/*.xml
+analysis/gui/shot
+analysis/gui/__pycache__/
+HANDOVER_PROMPT.md
+analysis/recipe_cards/
+
+# Keep visual editor assets and Python sources
+!analysis/gui/visual_editor/
+!analysis/gui/visual_editor/**
+!analysis/gui/*.py

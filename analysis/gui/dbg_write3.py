@@ -1,0 +1,31 @@
+import ctypes, sys, shutil
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+BS = chr(92)
+dll = ctypes.CDLL(r'F:' + BS + 'projects' + BS + 'starcarft逆向' + BS + 'analysis' + BS + 'stormlib' + BS + 'x64' + BS + 'StormLib.dll')
+shutil.copyfile(r'F:' + BS + 'projects' + BS + 'starcarft逆向' + BS + 'mod' + BS + 'coop_melee.SC2Map', 'C:' + BS + 'temp_sc2' + BS + 'wtest.SC2Map')
+MPQ_FILE_EXISTS = ctypes.c_uint(0x80000000)
+MPQ_FILE_COMPRESS = ctypes.c_uint(0x00000200)
+MPQ_COMPRESSION_ZLIB = ctypes.c_uint(0x00000002)
+h = ctypes.c_void_p()
+r = dll.SFileOpenArchive(ctypes.c_wchar_p('C:' + BS + 'temp_sc2' + BS + 'wtest.SC2Map'), ctypes.c_uint(0), ctypes.c_uint(0), ctypes.byref(h))
+assert r and dll.SFileGetMaxFileCount(h) == 64
+old = ('Base.SC2Data' + BS + 'GameData' + BS + 'AbilData.xml').encode('ascii')
+r1 = dll.SFileRemoveFile(h, ctypes.c_char_p(old), ctypes.c_uint(0))
+print('remove:', r1)
+sys.path.insert(0, '.')
+from sc2maplib import SC2Map
+m = SC2Map(r'F:' + BS + 'projects' + BS + 'starcarft逆向' + BS + 'mod' + BS + 'coop_melee.SC2Map')
+abil = m.read('Base.SC2Data' + BS + 'GameData' + BS + 'AbilData.xml')
+flags = ctypes.c_uint(0x80000000 | 0x00000200)
+r2 = dll.SFileCreateFile(h, ctypes.c_char_p(old), None, ctypes.c_uint(len(abil)), ctypes.c_uint(0), flags, ctypes.byref(hf := ctypes.c_void_p()))
+print('createfile:', r2, 'hf:', hf.value)
+if r2 and hf.value:
+    r3 = dll.SFileWriteFile(hf, abil, ctypes.c_uint(len(abil)), MPQ_COMPRESSION_ZLIB, None)
+    print('writefile:', r3)
+    print('closefile:', dll.SFileCloseFile(hf))
+print('flush:', dll.SFileFlushArchive(h))
+print('close:', dll.SFileCloseArchive(h))
+from mpyq import MPQArchive
+a = MPQArchive('C:' + BS + 'temp_sc2' + BS + 'wtest.SC2Map')
+back = a.read_file('Base.SC2Data' + BS + 'GameData' + BS + 'AbilData.xml')
+print('mpyq 回读:', len(back) if back else None, '| 一致:', back == abil)

@@ -1,0 +1,23 @@
+import ctypes, sys
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+BS = chr(92)
+dll = ctypes.CDLL(r'F:' + BS + 'projects' + BS + 'starcarft逆向' + BS + 'analysis' + BS + 'stormlib' + BS + 'x64' + BS + 'StormLib.dll')
+h = ctypes.c_void_p()
+r = dll.SFileOpenArchive(ctypes.c_wchar_p('C:' + BS + 'temp_sc2' + BS + 'test.SC2Map'), 0, 0, ctypes.byref(h))
+print('open:', r, 'h:', h.value)
+assert r
+abl = 'Base.SC2Data' + BS + 'GameData' + BS + 'AbilData.xml'
+hf = ctypes.c_void_p()
+ok = dll.SFileOpenFileEx(h, ctypes.c_wchar_p(abl), 0, ctypes.byref(hf))
+print('openfile:', ok, 'hf:', hf.value)
+sz = ctypes.c_int()
+dll.SFileGetFileSize(hf, ctypes.byref(sz))
+print('size:', sz.value)
+buf = ctypes.create_string_buffer(sz.value + 1)
+rd = ctypes.c_int()
+dll.SFileReadFile(hf, buf, sz.value, ctypes.byref(rd), None)
+txt = buf.raw[:rd.value].decode('utf-8', 'replace')
+print('read bytes:', rd.value, '| 含Train5覆写:', 'FenixTaldarinImmortal' in txt)
+dll.SFileCloseFile(hf)
+dll.SFileCloseArchive(h)
+print('DONE - 读取链路全通')

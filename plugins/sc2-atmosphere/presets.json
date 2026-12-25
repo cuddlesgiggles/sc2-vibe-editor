@@ -1,0 +1,84 @@
+{
+  "char-wide": {
+    "label": "Char 远景",
+    "tilesets": ["Char"],
+    "uv_tiling": "6 6 0 0",
+    "palette": "char",
+    "description": "把地面纹理放大，适合展示地形轮廓与基地布局"
+  },
+  "char-detail": {
+    "label": "Char 细节",
+    "tilesets": ["Char"],
+    "uv_tiling": "24 24 0 0",
+    "palette": "char",
+    "description": "把地面纹理缩小，突出地表颗粒感"
+  },
+  "rust": {
+    "label": "锈蚀废土",
+    "tilesets": ["BraxisAlpha"],
+    "textures": [
+      "BraxisAlphaRust",
+      "BraxisAlphaWreckedPlates",
+      "BraxisAlphaDarkPlates",
+      "BraxisAlphaMetal",
+      "BraxisAlphaPlates",
+      "BraxisAlphaMesh",
+      "BraxisAlphaRock",
+      "BraxisAlphaMetalDetail"
+    ],
+    "uv_tiling": "8 8 0 0",
+    "palette": "rust",
+    "description": "锈迹、废板和暗色金属为主"
+  },
+  "clean": {
+    "label": "洁净平台",
+    "tilesets": ["BraxisAlpha"],
+    "textures": [
+      "BraxisAlphaMetal",
+      "BraxisAlphaPlates",
+      "BraxisAlphaMetalDetail",
+      "BraxisAlphaMesh",
+      "BraxisAlphaRock",
+      "BraxisAlphaRust",
+      "BraxisAlphaDarkPlates",
+      "BraxisAlphaWreckedPlates"
+    ],
+    "uv_tiling": "12 12 0 0",
+    "palette": "clean",
+    "description": "金属板与网格为主，减少锈蚀和残骸"
+  },
+  "wreck": {
+    "label": "残骸现场",
+    "tilesets": ["BraxisAlpha"],
+    "textures": [
+      "BraxisAlphaWreckedPlates",
+      "BraxisAlphaDarkPlates",
+      "BraxisAlphaRust",
+      "BraxisAlphaRock",
+      "BraxisAlphaMetal",
+      "BraxisAlphaPlates",
+      "BraxisAlphaMesh",
+      "BraxisAlphaMetalDetail"
+    ],
+    "uv_tiling": "10 10 0 0",
+    "palette": "wreck",
+    "description": "残骸与暗板占主导，适合战斗废墟氛围"
+  },
+  "rocky": {
+    "label": "裸岩地表",
+    "tilesets": ["BraxisAlpha"],
+    "textures": [
+      "BraxisAlphaRock",
+      "BraxisAlphaMesh",
+      "BraxisAlphaMetal",
+      "BraxisAlphaPlates",
+      "BraxisAlphaRust",
+      "BraxisAlphaDarkPlates",
+      "BraxisAlphaWreckedPlates",
+      "BraxisAlphaMetalDetail"
+    ],
+    "uv_tiling": "8 8 0 0",
+    "palette": "rocky",
+    "description": "裸岩与网格优先，降低人造板面比例"
+  }
+}

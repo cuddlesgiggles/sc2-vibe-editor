@@ -1,0 +1,12 @@
+{
+  "name": "sc2-atmosphere",
+  "version": "1.0.0",
+  "description": "SC2 游戏大厅氛围编辑插件：地形纹理/uv、地图名/描述、由高度图渲染的大厅缩略图，全部走偏移不动的安全写入。",
+  "author": "VibeTeam",
+  "license": "MIT",
+  "mcp": ".mcp.json",
+  "skills": ["skills/sc2-atmosphere-editor"],
+  "entrypoints": {
+    "mcp": "server.py"
+  }
+}

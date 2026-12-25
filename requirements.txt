@@ -1,0 +1,5 @@
+Pillow>=10.0
+mpyq>=0.2.5
+
+# 可选：只有需要解析 CASC 存档（analysis/casc_*）时才装
+# PyCASC

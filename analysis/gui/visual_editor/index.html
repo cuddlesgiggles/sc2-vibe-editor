@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SC2 Visual Editor</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo">◆</span>
+      <span>SC2 Visual Editor</span>
+      <span class="badge">runtime-first</span>
+    </div>
+    <div class="toolbar">
+      <button id="openBtn" title="Open map (Ctrl+O)">Open map</button>
+      <button id="saveBtn" title="Save map as (Ctrl+S)">Save as</button>
+      <span class="sep"></span>
+      <button id="undoBtn" title="Undo (Ctrl+Z)">↶</button>
+      <button id="redoBtn" title="Redo (Ctrl+Shift+Z)">↷</button>
+      <span class="sep"></span>
+      <button id="verifyBtn" class="accent">Verify 2×</button>
+      <button id="themeBtn" title="Toggle theme">Light</button>
+    </div>
+    <div class="topstatus" id="topStatus">No map open</div>
+  </header>
+
+  <main>
+    <aside id="left">
+      <div class="panel-title">Map</div>
+      <div id="mapSummary" class="muted">Open a map to begin.</div>
+      <div class="tabs">
+        <button data-tab="layers" class="active">Layers</button>
+        <button data-tab="triggers">Triggers</button>
+        <button data-tab="history">History</button>
+      </div>
+      <div id="panel-layers" class="tab-panel">
+        <label class="row"><input type="checkbox" data-layer="terrain" checked> Terrain</label>
+        <label class="row"><input type="checkbox" data-layer="units" checked> Units</label>
+        <label class="row"><input type="checkbox" data-layer="doodads" checked> Doodads</label>
+        <label class="row"><input type="checkbox" data-layer="points" checked> Points</label>
+        <label class="row"><input type="checkbox" data-layer="regions" checked> Regions</label>
+        <div class="hint">右键拖拽平移；滚轮缩放；Ctrl+K 命令面板。</div>
+      </div>
+      <div id="panel-triggers" class="tab-panel hidden">
+        <div id="triggerList" class="list muted">No triggers.</div>
+      </div>
+      <div id="panel-history" class="tab-panel hidden">
+        <div id="historyList" class="list muted">No history.</div>
+      </div>
+      <div class="panel-title">Quick actions</div>
+      <div class="quick">
+        <button data-tool="select">Select</button>
+        <button data-tool="height">Height</button>
+        <button data-tool="flags">Flags</button>
+        <button data-tool="texture">Texture</button>
+        <button data-tool="unit">Place unit</button>
+        <button data-tool="doodad">Place doodad</button>
+        <button data-tool="point">Start loc</button>
+        <button data-tool="region">Region</button>
+      </div>
+    </aside>
+
+    <section id="viewport">
+      <div id="canvasWrap">
+        <canvas id="canvas"></canvas>
+        <div id="empty" class="empty">Open a map to begin.</div>
+        <div id="brushHud" class="brush-hud hidden">Brush: radius 2</div>
+      </div>
+      <div id="statusbar">
+        <span id="statusMap">No map</span>
+        <span id="statusCursor">—</span>
+        <span id="statusZoom">100%</span>
+        <span id="statusDirty">clean</span>
+      </div>
+    </section>
+
+    <aside id="right">
+      <div class="panel-title">Inspector</div>
+      <div id="inspector" class="muted">Nothing selected.</div>
+      <div class="panel-title">Problems</div>
+      <div id="problems" class="muted">—</div>
+    </aside>
+  </main>
+</div>
+
+<div id="openDialog" class="modal hidden">
+  <div class="dialog">
+    <h2>Open map</h2>
+    <p class="muted">输入本机 .SC2Map 路径，或使用默认 runtime 模板。</p>
+    <input id="openPath" type="text" spellcheck="false">
+    <div class="dialog-actions">
+      <button data-close="openDialog">Cancel</button>
+      <button id="openConfirm" class="accent">Open</button>
+    </div>
+  </div>
+</div>
+
+<div id="saveDialog" class="modal hidden">
+  <div class="dialog">
+    <h2>Save map as</h2>
+    <p class="muted">工作副本另存为；原图不会被覆盖。</p>
+    <input id="savePath" type="text" spellcheck="false">
+    <label class="row"><input id="saveForce" type="checkbox"> 覆盖已存在文件</label>
+    <div class="dialog-actions">
+      <button data-close="saveDialog">Cancel</button>
+      <button id="saveConfirm" class="accent">Save</button>
+    </div>
+  </div>
+</div>
+
+<div id="verifyDialog" class="modal hidden">
+  <div class="dialog wide">
+    <h2>Runtime verify</h2>
+    <p class="muted">启动 SC2 两次进图，并读取 Bank 断言。游戏窗口需要在前台。</p>
+    <div class="grid2">
+      <label>Bank <input id="verifyBank" value="VibeVisual"></label>
+      <label>Mode
+        <select id="verifyMode">
+          <option value="basic">basic</option>
+          <option value="terrain">terrain</option>
+          <option value="trigger_graph">trigger_graph</option>
+          <option value="custom_unit">custom_unit</option>
+          <option value="wave_defense">wave_defense</option>
+        </select>
+      </label>
+      <label>Section <input id="verifySection" value="wave"></label>
+      <label>Tries <input id="verifyTries" type="number" value="2" min="2" max="5"></label>
+    </div>
+    <pre id="verifyLog" class="log">Idle.</pre>
+    <div class="dialog-actions">
+      <button data-close="verifyDialog">Close</button>
+      <button id="verifyConfirm" class="accent">Start verify</button>
+    </div>
+  </div>
+</div>
+
+<div id="commandPalette" class="modal hidden">
+  <div class="palette">
+    <input id="commandInput" placeholder="Type a command…" autocomplete="off">
+    <div id="commandList" class="command-list"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "sc2-vibe": {
+      "command": "python",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server.py"],
+      "cwd": "${CLAUDE_PROJECT_DIR}",
+      "env": {
+        "SC2_PROJECT": "${CLAUDE_PROJECT_DIR}"
+      }
+    }
+  }
+}
