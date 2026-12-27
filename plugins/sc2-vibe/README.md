@@ -573,3 +573,18 @@ skills/sc2-vibe-editor/SKILL.md
 - `验证 2×` 支持“使用生成计划验收”：自动采用计划 acceptance（Bank/section/mode/
   gamedata/testmod），完成「描述 → 生成 → 两次进图 + Bank」闭环。
 - 实测雷兽+虚空舰双技能：6.5 秒生成，`use_plan` 验证 `passed=true`。
+
+## v1.59.0（2026-12-27）
+
+- AI 生成对话框新增游戏类型与示例预设；`plan_from_brief(..., mode=...)` 支持显式覆盖。
+- 完整塔防实测：`星海塔防` 7.1 秒生成，`use_plan` 两轮进图 + Bank `passed=true`。
+- 全量回归 191/191。
+
+## v1.60.0（2026-12-28）
+
+- **游戏内 UI 设计器**：Dialog/Label/Button/Image/Board/TextTag JSON spec →
+  SVG 静态预览 → Galaxy 代码 + 探针地图 → `ui` 模式两轮进图+Bank 验收。
+- **触发器图增强**：原生函数搜索、带参数 Action/Condition 增删、节点图 SVG 视图、
+  Galaxy 编译预检按钮。
+- 实测 UI 探针 `passed=true`（controls=5/buttons=2/labels=2/boardRows=3/textTags=2）。
+- 全量回归 **194/194**。

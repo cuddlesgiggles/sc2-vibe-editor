@@ -87,3 +87,11 @@ analysis/gui/visual_editor/app.js         Canvas 视口/工具/Inspector/历史/
   新地图 + 运行时 mod，自动打开；保存 `generatedAcceptance/generatedPlan`。
 - `验证 2×` 可勾选“使用生成计划验收”，自动采用计划 Bank/section/mode/gamedata/testmod。
 - 端到端实测：雷兽+虚空舰双技能 6.5 秒生成，`use_plan` 两轮进图 + Bank `passed=true`。
+
+## v1.60.0 更新（2026-12-28）
+
+- 新增 **游戏内 UI 设计器**：Dialog/Label/Button/Image/Board/TextTag 的 JSON spec，
+  SVG 静态预览，Galaxy 代码生成，UI 探针地图与 `ui` 模式 Bank 验收。
+- 触发器增强：原生函数搜索、带字面量参数的 Action/Condition 增删、节点图 SVG、
+  GalaxyScriptCompiler 编译预检按钮。
+- 实测 UI 探针：编译 0 错误，两轮进图 + Bank `passed=true`。

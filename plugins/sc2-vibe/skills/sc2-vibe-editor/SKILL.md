@@ -593,8 +593,9 @@ artifactLast, leaderboardRows, leaderboardTop, textTags, surrendered, status, ti
 - 启动：`python analysis/sc2_editor.py visual-editor --map <图> --port 8765`
   （或 `python analysis/visual_editor.py --map <图>`）；浏览器打开
   `http://127.0.0.1:8765/`。**界面全中文**。
-- **AI 生成 Mod（v1.58）**：顶部“AI 生成”输入 brief → `/api/generate` 调用
-  `vibe_editor.plan_from_brief` + `apply_plan`，生成地图+运行时 mod 并自动打开；
+- **AI 生成 Mod（v1.58/1.59）**：顶部“AI 生成”可选完整游戏类型（自动/塔防/酒馆/
+  单一兵种/合作指挥官/自定义单位/波次防守）与示例 brief → `/api/generate` 调用
+  `vibe_editor.plan_from_brief(mode=...)` + `apply_plan`，生成地图+运行时 mod 并自动打开；
   生成后 `info.generatedAcceptance/generatedPlan` 可用，“验证 2×”自动使用计划验收。
 - 布局参考 Strata：左侧地图/图层/对象/触发器/历史/概览，中间可缩放俯视地图，
   右侧检查器/小地图/检查结果；顶部新建/打开/另存/地图属性/撤销/重做/适应/缩放/验证/主题；
@@ -610,8 +611,14 @@ artifactLast, leaderboardRows, leaderboardTop, textTags, surrendered, status, ti
   另存走 HET/BET 保偏移写入。
 - `验证 2×` 内嵌 `vibe_editor verify`（两轮进图 + Bank），支持 basic/terrain/
   trigger_graph/custom_unit/wave_defense；后台 job 轮询显示中文状态。
-- 边界：2D 俯视，不是 3D 模型视口；Data/Assets 编辑未做；触发器仅无参动作；
-  没有原生编辑器保存校验。全量 190/190；端到端生成+验证证据
+- **UI 设计（v1.60）**：`UI 设计` 对话框编辑 JSON（Dialog/Label/Button/Image/
+  Board/TextTag）→ SVG 预览 → 生成探针地图 → `验证 2×` 用 `ui` 模式断言
+  dialog/controls/buttons/labels/boardRows/textTags。
+- **触发器图（v1.60）**：原生函数搜索、带字面量参数的 Action/Condition 节点增删、
+  Trigger→Event/Condition/Action 节点图 SVG、`编译预检`（GalaxyScriptCompiler saved 模式，
+  需环境提供编译器）。
+- 边界：2D 俯视，不是 3D 模型视口；Data/Assets 编辑未做；触发器暂不支持表达式/
+  自定义 FunctionDef UI；没有原生编辑器保存校验。全量 194/194；端到端生成+验证证据
   `build/visual_editor/ai_mod_api.SC2Map` / `cn_v5_ai.png`。
 
 ## 5. 验收口径

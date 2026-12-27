@@ -155,3 +155,10 @@ pre.log {
 .action-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; border: 1px solid var(--stroke); border-radius: 4px; padding: 2px 6px; font-size: 11px; }
 .action-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .action-row button { padding: 0 6px; line-height: 18px; }
+.dialog.xwide { width: 1080px; }
+.ui-editor { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ui-preview { background: #101820; border: 1px solid var(--stroke); border-radius: 6px; padding: 6px; overflow: auto; max-height: 480px; }
+.ui-preview svg { width: 100%; height: auto; display: block; }
+#uiSpec { font-family: Consolas, monospace; font-size: 11px; }
+.graph-preview { background: #101820; border: 1px solid var(--stroke); border-radius: 6px; padding: 8px; overflow: auto; max-height: 520px; }
+.graph-preview svg { display: block; }

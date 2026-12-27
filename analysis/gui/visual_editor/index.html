@@ -17,6 +17,7 @@
     <div class="toolbar">
       <button id="newBtn" title="新建地图">新建</button>
       <button id="aiBtn" title="用自然语言生成 Mod">AI 生成</button>
+      <button id="uiBtn" title="设计游戏内 UI">UI 设计</button>
       <button id="openBtn" title="打开地图 (Ctrl+O)">打开地图</button>
       <button id="saveBtn" title="另存为 (Ctrl+S)">另存为</button>
       <button id="propsBtn" title="地图属性">地图属性</button>
@@ -28,6 +29,7 @@
       <button id="zoomOutBtn" title="缩小">−</button>
       <button id="zoomInBtn" title="放大">+</button>
       <span class="sep"></span>
+      <button id="compileBtn" title="GalaxyScriptCompiler 编译预检">编译预检</button>
       <button id="verifyBtn" class="accent">验证 2×</button>
       <button id="themeBtn" title="切换主题">浅色</button>
     </div>
@@ -60,6 +62,7 @@
         <div id="objectList" class="list muted">无对象。</div>
       </div>
       <div id="panel-triggers" class="tab-panel hidden">
+        <button id="triggerGraphBtn" class="panel-input" title="查看触发器节点图">查看节点图</button>
         <input id="triggerSearch" class="panel-input" placeholder="搜索触发器…">
         <div id="triggerList" class="list muted">无触发器。</div>
       </div>
@@ -150,12 +153,36 @@
   <div class="dialog wide">
     <h2>AI 生成 Mod</h2>
     <p class="muted">用自然语言描述玩法/单位/技能；调用主插件 plan → apply 生成新地图和运行时 mod。</p>
+    <div class="grid2">
+      <label>游戏类型
+        <select id="aiMode">
+          <option value="">自动识别</option>
+          <option value="tower_defense">塔防游戏</option>
+          <option value="tavern">酒馆战棋</option>
+          <option value="single_unit">单一兵种作战</option>
+          <option value="coop_commander">合作任务/指挥官</option>
+          <option value="custom_unit">自定义单位/技能</option>
+          <option value="wave_defense">波次防守</option>
+        </select>
+      </label>
+      <label>示例（填入 brief）
+        <select id="aiPreset">
+          <option value="">自定义…</option>
+          <option value="tower_defense">塔防：星海塔防</option>
+          <option value="tavern">酒馆：星海酒馆</option>
+          <option value="single_unit">单一兵种：机枪 5v5</option>
+          <option value="coop_commander">合作任务：Mengsk</option>
+          <option value="custom_unit">自定义单位：雷兽+虚空舰</option>
+          <option value="wave_defense">波次防守：8 波合作</option>
+        </select>
+      </label>
+    </div>
     <label class="field">自然语言 brief
-      <textarea id="aiBrief" rows="4" placeholder="例：设计一个雷兽，身上挂载虚空舰，技能是范围伤害和减速"></textarea>
+      <textarea id="aiBrief" rows="4" placeholder="例：做一个单人星际塔防游戏，8 波，3 座防御塔，20 点生命…"></textarea>
     </label>
     <div class="grid2">
       <label>地图名称 <input id="aiName" type="text" placeholder="自动从 brief 推导"></label>
-      <label>模板 <input id="aiTemplate" type="text" value="runtime" placeholder="runtime/base5/arcade"></label>
+      <label>模板 <input id="aiTemplate" type="text" value="" placeholder="自动（runtime/base5/arcade）"></label>
       <label>玩家数 <input id="aiPlayers" type="number" value="2" min="1" max="4"></label>
       <label>输出路径 <input id="aiOut" type="text" placeholder="build/visual_editor/ai_mod.SC2Map"></label>
     </div>
@@ -163,6 +190,31 @@
     <div class="dialog-actions">
       <button data-close="aiDialog">取消</button>
       <button id="aiConfirm" class="accent">生成并打开</button>
+    </div>
+  </div>
+</div>
+
+<div id="uiDialog" class="modal hidden">
+  <div class="dialog xwide">
+    <h2>游戏内 UI 设计</h2>
+    <p class="muted">编辑 JSON spec：左侧为 Dialog/控件/Board/TextTag，右侧实时静态预览；可生成 UI 探针地图并真机验证。</p>
+    <div class="ui-editor">
+      <div>
+        <label class="field">UI Spec（JSON）
+          <textarea id="uiSpec" rows="18" spellcheck="false"></textarea>
+        </label>
+        <label class="field">探针地图输出
+          <input id="uiOut" type="text" placeholder="build/visual_editor/ui_probe.SC2Map">
+        </label>
+        <pre id="uiCounts" class="log"></pre>
+      </div>
+      <div class="ui-preview"><div id="uiPreview"></div></div>
+    </div>
+    <div class="dialog-actions">
+      <button id="uiSample">恢复示例</button>
+      <button id="uiRefresh">刷新预览</button>
+      <button data-close="uiDialog">关闭</button>
+      <button id="uiBuild" class="accent">生成探针地图并打开</button>
     </div>
   </div>
 </div>
@@ -229,6 +281,7 @@
         <select id="verifyMode">
           <option value="basic">基础（只验进图+Bank 刷新）</option>
           <option value="terrain">地形（ground/cliff/texture）</option>
+          <option value="ui">游戏内 UI（dialog/controls/board/textTags）</option>
           <option value="trigger_graph">触发器图（action/marker/token）</option>
           <option value="custom_unit">自定义单位</option>
           <option value="wave_defense">波次防守</option>
@@ -242,6 +295,17 @@
     <div class="dialog-actions">
       <button data-close="verifyDialog">关闭</button>
       <button id="verifyConfirm" class="accent">开始验证</button>
+    </div>
+  </div>
+</div>
+
+<div id="triggerGraphDialog" class="modal hidden">
+  <div class="dialog xwide">
+    <h2>触发器节点图</h2>
+    <p class="muted">Trigger → Event / Condition / Action → 参数；点击关闭返回编辑器。</p>
+    <div id="triggerGraph" class="graph-preview"></div>
+    <div class="dialog-actions">
+      <button data-close="triggerGraphDialog" class="accent">关闭</button>
     </div>
   </div>
 </div>

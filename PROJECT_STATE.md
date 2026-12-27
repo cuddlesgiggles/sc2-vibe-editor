@@ -3829,3 +3829,26 @@ v1.23.0 已补神器能量三技能）。
   6.5 秒生成 40 成员地图 → `use_plan` 两轮进图 + Bank `passed=true`
   （spawned=1/casts=11/slowed=1/unitLife=1200/tick=31）。
 - 版本 **1.58.0**；全量回归仍 190/190。
+
+### v1.59.0（2026-12-27）：完整游戏类型 + 示例预设
+
+- `vibe_editor.plan_from_brief(..., mode=...)` 支持显式游戏类型；AI 对话框新增
+  塔防/酒馆/单一兵种/合作/自定义单位/波次防守选择和示例 brief。
+- 完整游戏实测：`星海塔防`（tower_defense）7.1 秒生成，`use_plan` 验证
+  `passed=true`（spawned=36/resolved=9/lives=20/leaks=0/towers=3/minerals=680）。
+- 新增 `test_plan_from_brief_explicit_mode`；全量 191/191。
+
+### v1.60.0（2026-12-28）：游戏内 UI 设计器 + 触发器图
+
+- `analysis/ui_designer.py`：Dialog/Label/Button/Image/Board/TextTag spec 归一化、
+  SVG 静态预览、Galaxy 库生成（`uiBuild` + Bank 探针）、探针 MapScript。
+- 可视化编辑器新增“UI 设计”对话框（JSON 编辑/实时预览/生成探针地图）；
+  `/api/ui`、`/api/ui/preview`、`/api/ui/build`。
+- `vibe_editor.verify_plan` 新增 `ui` 模式，校验 `uiDialog/controls/buttons/labels/
+  boardRows/textTags`。
+- 触发器：`/api/native/search`、带 `kind` 与参数数组的动作/条件增删；
+  前端节点图 SVG（Trigger→Event/Condition/Action→参数）；编译预检 `/api/compile`。
+- 实测 UI 探针 `build/visual_editor/ui_probe_test.SC2Map`：Galaxy 预检 0 错误，
+  两轮进图+Bank `passed=true`（controls=5/buttons=2/labels=2/boardRows=3/textTags=2）。
+- 证据：`build/visual_editor/ui_probe_test.SC2Map`、`ui_probe_gsc.json`、`ui_probe_verify.json`、`cn_v7_ui_designer.png`。
+- 新增 3 个测试；全量回归 **194/194**；版本 **1.60.0**。

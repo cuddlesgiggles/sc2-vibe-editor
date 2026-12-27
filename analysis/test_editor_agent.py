@@ -2306,6 +2306,34 @@ class VisualEditorTests(unittest.TestCase):
         finally:
             shutil.rmtree(session.workdir, ignore_errors=True)
 
+    def test_trigger_action_with_parameters_and_condition(self):
+        import visual_editor
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            trigger_id = session.info()["triggers"][0]["id"]
+            self.assertTrue(any(item["name"] == "Wait"
+                                for item in visual_editor.VisualEditorSession.native_search("Wait", "action")))
+            added = session.trigger_action({
+                "action": "add", "trigger": trigger_id, "kind": "Action",
+                "function": "Wait", "parameters": ["1.0", "1"]})
+            self.assertEqual(5, len(added["triggers"][0]["actions"]))
+            self.assertIn("Wait", added["triggers"][0]["actionNames"])
+            call_id = added["triggers"][0]["actions"][-1]
+            session.trigger_action({"action": "remove", "trigger": trigger_id,
+                                    "kind": "Action", "call": call_id})
+            condition = session.trigger_action({
+                "action": "add", "trigger": trigger_id, "kind": "Condition",
+                "function": "GameIsCooperative", "parameters": []})
+            self.assertEqual(1, len(condition["triggers"][0]["conditions"]))
+            self.assertIn("GameIsCooperative", condition["triggers"][0]["conditionNames"])
+            condition_id = condition["triggers"][0]["conditions"][-1]
+            removed = session.trigger_action({
+                "action": "remove", "trigger": trigger_id, "kind": "Condition",
+                "call": condition_id})
+            self.assertEqual(0, len(removed["triggers"][0]["conditions"]))
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
     def test_trigger_action_add_and_remove(self):
         import visual_editor
         session = visual_editor.VisualEditorSession(SOURCE)
@@ -2321,6 +2349,30 @@ class VisualEditorTests(unittest.TestCase):
                 "action": "remove", "trigger": trigger_id, "call": call_id})
             self.assertEqual(4, len(removed["triggers"][0]["actions"]))
             self.assertIn("添加触发器动作", added["history"]["entries"][-1]["label"])
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_ui_designer_spec_preview_and_build(self):
+        import ui_designer
+        import visual_editor
+        spec = ui_designer.default_spec()
+        svg = ui_designer.render_svg(spec)
+        self.assertIn("<svg", svg)
+        self.assertIn("确认部署", svg)
+        galaxy = ui_designer.generate_galaxy(spec)
+        for needle in ("DialogCreate", "CreateDialogItemButton", "BoardCreate",
+                       "TextTagCreate", "BankValueSetFromInt"):
+            self.assertIn(needle, galaxy["galaxy"])
+        self.assertEqual(5, galaxy["counts"]["controls"])
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            out = session.workdir / "ui-probe.SC2Map"
+            built = session.ui_build({"out": str(out)})
+            try:
+                self.assertEqual("ui", built.generated_acceptance["mode"])
+                self.assertIn("UIDesignLib.galaxy", built.info()["members"])
+            finally:
+                shutil.rmtree(built.workdir, ignore_errors=True)
         finally:
             shutil.rmtree(session.workdir, ignore_errors=True)
 
@@ -2668,6 +2720,44 @@ class VibeEditorTests(unittest.TestCase):
             self.assertTrue(checks["triggerActionRemoved"]["ok"])
             self.assertIsNone(checks["triggerAction"]["value"])
             self.assertTrue(checks["triggerMarker"]["ok"])
+
+    def test_plan_from_brief_explicit_mode(self):
+        import vibe_editor
+        plan = vibe_editor.plan_from_brief("做一个守家游戏", mode="tower_defense")
+        self.assertEqual("tower_defense", plan["mode"])
+        plan = vibe_editor.plan_from_brief("做一个星际酒馆", mode="tavern")
+        self.assertEqual("tavern", plan["mode"])
+        with self.assertRaises(ValueError):
+            vibe_editor.plan_from_brief("做一个游戏", mode="unknown_mode")
+
+    def test_verify_plan_ui_mode(self):
+        import time
+        import vibe_editor
+        bank = {"found": True, "file": "VibeUIProbe.SC2Bank",
+                "mtime": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "sections": {"ui": {
+                    "dialog": {"int": "1"}, "controls": {"int": "5"},
+                    "buttons": {"int": "2"}, "labels": {"int": "2"},
+                    "boardRows": {"int": "3"}, "textTags": {"int": "2"}}}}
+        with tempfile.TemporaryDirectory() as td:
+            map_path = Path(td) / "ui-probe.SC2Map"
+            map_path.write_bytes(SOURCE.read_bytes())
+            with patch.object(vibe_editor, "_run_cli", return_value={
+                    "verdict": "已进图",
+                    "tries": [{"verdict": "已进图", "bank": bank},
+                              {"verdict": "已进图", "bank": bank}]}):
+                result = vibe_editor.verify_plan(
+                    map_path, bank="VibeUIProbe", tries=2,
+                    acceptance={"mode": "ui", "section": "ui",
+                                "min_controls": 5, "min_buttons": 2,
+                                "min_labels": 2, "min_board_rows": 3,
+                                "min_text_tags": 2, "require_tick": False})
+            self.assertTrue(result["passed"])
+            checks = {item["name"]: item for item in result["checks"]}
+            self.assertTrue(checks["uiDialog"]["ok"])
+            self.assertTrue(checks["uiControls"]["ok"])
+            self.assertTrue(checks["uiBoardRows"]["ok"])
+            self.assertTrue(checks["uiTextTags"]["ok"])
 
     def test_verify_plan_terrain_mode(self):
         import time

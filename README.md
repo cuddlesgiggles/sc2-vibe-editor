@@ -901,3 +901,28 @@ python -m analysis.atmosphere apply <map> <out> --preset char-detail \
   → `custom_unit` 6.5 秒生成 `ai_mod_api.SC2Map`（40 成员）→ `use_plan` 验证
   `passed=true`（两次已进图，Bank 新鲜，spawned=1/casts=11/slowed=1/unitLife=1200）。
 - 版本 **1.58.0**。
+
+**完整游戏类型选择 + 示例（v1.59.0，2026-12-27）**：
+
+- `AI 生成` 对话框新增**游戏类型**（自动/塔防/酒馆战棋/单一兵种/合作指挥官/自定义单位/波次防守）
+  和**示例预设**，一键填入完整游戏 brief；后端 `plan_from_brief(..., mode=...)` 支持显式模式。
+- 实测完整塔防游戏：`星海塔防` 7.1 秒生成（`tower_defense`，base5，12 对象，36 成员），
+  `use_plan` 两轮进图 + Bank `passed=true`（spawned=36/resolved=9/lives=20/leaks=0/towers=3/minerals=680）。
+- 全量回归 **191/191**；版本 **1.59.0**。
+
+**游戏内 UI 设计器 + 触发器图（v1.60.0，2026-12-28）**：
+
+- 新增 **UI 设计**（`ui_designer.py` + 编辑器 `UI 设计` 对话框）：
+  - JSON spec 描述 Dialog / Label / Button / Image / Board / TextTag；
+  - 实时 SVG 静态预览 + 控件计数；
+  - 生成 Galaxy 库（`DialogCreate` / `libNtve_gf_CreateDialogItem*` / `BoardCreate` /
+    `TextTagCreate`）与 UI 探针地图；
+  - 真机 `ui` 验收模式：两轮进图 + Bank 断言
+    （`uiDialog=1/controls=5/buttons=2/labels=2/boardRows=3/textTags=2`）。
+- 触发器增强：
+  - 新增原生函数搜索（动作/条件）、**带字面量参数的 Action/Condition 节点增删**；
+  - 触发器节点图 SVG 视图（Trigger → Event/Condition/Action → 参数）；
+  - GalaxyScriptCompiler saved 模式编译预检按钮（需环境提供编译器）。
+- 新增测试：`test_ui_designer_spec_preview_and_build`、
+  `test_verify_plan_ui_mode`、`test_trigger_action_with_parameters_and_condition`；
+  全量回归 **194/194**；版本 **1.60.0**。

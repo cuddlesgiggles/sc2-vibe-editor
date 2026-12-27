@@ -334,11 +334,22 @@ def plan_from_brief(brief: str, *, name: str | None = None, template: str | None
                     rounds: int | None = None, income: int | None = None,
                     atmosphere_preset: str | None = None,
                     gamedata: dict | None = None,
-                    custom_unit: dict | None = None) -> dict:
+                    custom_unit: dict | None = None,
+                    mode: str | None = None) -> dict:
     brief = " ".join(str(brief).split())
     if not brief:
         raise ValueError("brief 不能为空")
-    mode, warnings = _mode(brief)
+    detected_mode, warnings = _mode(brief)
+    if mode:
+        allowed_modes = ("custom_unit", "tower_defense", "tavern", "single_unit",
+                         "coop_commander", "wave_defense")
+        if mode not in allowed_modes:
+            raise ValueError(f"mode 必须是 {allowed_modes} 之一: {mode!r}")
+        if mode != detected_mode:
+            warnings.append(f"按显式 mode={mode} 覆盖自动识别={detected_mode}")
+        mode = str(mode)
+    else:
+        mode = detected_mode
     if custom_unit is not None and mode == "wave_defense":
         mode = "custom_unit"
     is_td = mode == "tower_defense"
@@ -2332,7 +2343,7 @@ def verify_plan(map_path: str | os.PathLike[str], *, bank: str | None = None,
         checks.append({"name": "bank_found", "ok": False, "detail": "Bank 未找到"})
     else:
         checks.append({"name": "bank_found", "ok": True, "detail": bank_info.get("file")})
-        if mode != "basic" or (acceptance or {}).get("require_tick"):
+        if mode not in ("basic", "ui") or (acceptance or {}).get("require_tick"):
             tick = _bank_int(sections, section, "tick")
             checks.append({"name": "tick", "ok": (tick or 0) > 0, "value": tick})
         freshness = []
@@ -2427,6 +2438,23 @@ def verify_plan(map_path: str | os.PathLike[str], *, bank: str | None = None,
                                "expected": expected_path_cliff})
         elif mode == "basic":
             pass
+        elif mode == "ui":
+            dialog = _bank_int(sections, section, "dialog")
+            controls = _bank_int(sections, section, "controls")
+            buttons = _bank_int(sections, section, "buttons")
+            labels = _bank_int(sections, section, "labels")
+            board_rows = _bank_int(sections, section, "boardRows")
+            text_tags = _bank_int(sections, section, "textTags")
+            checks.append({"name": "uiDialog", "ok": dialog == 1, "value": dialog})
+            for name, value, key, default in (
+                    ("uiControls", controls, "min_controls", 1),
+                    ("uiButtons", buttons, "min_buttons", 0),
+                    ("uiLabels", labels, "min_labels", 0),
+                    ("uiBoardRows", board_rows, "min_board_rows", 0),
+                    ("uiTextTags", text_tags, "min_text_tags", 0)):
+                minimum = int((acceptance or {}).get(key, default))
+                checks.append({"name": name, "ok": (value or 0) >= minimum,
+                               "value": value, "expected_min": minimum})
         elif mode == "single_unit":
             mode_id = _bank_int(sections, section, "mode")
             mode_picked = _bank_int(sections, section, "modePicked")

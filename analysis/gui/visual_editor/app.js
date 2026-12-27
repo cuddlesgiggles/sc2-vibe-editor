@@ -29,7 +29,7 @@
     brush: { radius: 2, delta: 0.25, flags: 0, layer: 0, texture: 0, cliff: 6 },
     show: { terrain: true, flags: false, cliffs: false, units: true, doodads: true, points: true, regions: true },
     place: { kind: "ObjectUnit", type: "Marine", player: 1, regionName: "" },
-    nativeActions: [],
+    nativeFunctions: { action: [], condition: [] },
     job: null,
     jobTimer: null,
     theme: localStorage.getItem("sc2ve-theme") || "dark",
@@ -478,38 +478,113 @@
         `<option value="${escapeHtml(val)}"${String(val) === String(value) ? " selected" : ""}>${escapeHtml(text)}</option>`).join("")}</select></label>`;
   }
 
+  function renderTriggerGraph() {
+    const triggers = state.info?.triggers || [];
+    const calls = {};
+    for (const call of state.info?.triggerCalls || []) calls[call.id] = call;
+    const nodeText = (id) => {
+      const call = calls[id];
+      if (!call) return id;
+      const params = (call.parameters || []).map((p) =>
+        p.value ?? p.value_id ?? p.expression ?? "").filter(Boolean).join(", ");
+      return call.name + (params ? `(${params})` : "");
+    };
+    let y = 20;
+    const parts = [];
+    let height = 80;
+    for (const trigger of triggers) {
+      const rows = [];
+      for (const id of trigger.events || []) rows.push(["事件", id, "#62cdeb"]);
+      for (const id of trigger.conditions || []) rows.push(["条件", id, "#dcc346"]);
+      for (const id of trigger.actions || []) rows.push(["动作", id, "#7bd88f"]);
+      const blockHeight = Math.max(60, rows.length * 30 + 20);
+      parts.push(`<rect x="20" y="${y}" width="220" height="${blockHeight}" rx="6" fill="#252f3b" stroke="#62cdeb"/>`);
+      parts.push(`<text x="34" y="${y + 26}" fill="#dde4ec" font-family="Segoe UI, Microsoft YaHei" font-size="14" font-weight="600">${escapeHtml(trigger.name || trigger.id)}</text>`);
+      parts.push(`<text x="34" y="${y + 46}" fill="#8a98a8" font-family="Consolas" font-size="11">${escapeHtml(trigger.id)}</text>`);
+      let ry = y + 18;
+      for (const [kind, id, color] of rows) {
+        const text = `${kind}: ${nodeText(id)}`;
+        parts.push(`<line x1="240" y1="${y + 30}" x2="300" y2="${ry}" stroke="#33404f" stroke-width="1.5"/>`);
+        parts.push(`<rect x="300" y="${ry - 14}" width="${Math.min(560, 120 + text.length * 7)}" height="24" rx="4" fill="#1b232d" stroke="${color}"/>`);
+        parts.push(`<text x="308" y="${ry + 2}" fill="#dde4ec" font-family="Segoe UI, Microsoft YaHei" font-size="12">${escapeHtml(text)}</text>`);
+        ry += 30;
+      }
+      y += blockHeight + 24;
+      height = y + 20;
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="920" height="${height}" viewBox="0 0 920 ${height}">${parts.join("")}</svg>`;
+  }
+
   function updateInspector() {
     const el = $("#inspector");
     if (state.selectedTrigger) {
       const tr = state.selectedTrigger;
       const nameKeys = { events: "eventNames", conditions: "conditionNames", actions: "actionNames" };
       const named = (key) => (tr[nameKeys[key]] || tr[key] || []).join(", ") || "—";
-      const actionIds = tr.actions || [];
-      const actionNames = tr.actionNames || actionIds;
-      const actionRows = actionIds.map((id, index) => `
+      const rowHtml = (ids, names, kind) => (ids || []).map((id, index) => `
         <div class="action-row">
-          <span>${escapeHtml(actionNames[index] || id)}</span>
-          <button data-remove-action="${escapeHtml(id)}" title="删除动作">×</button>
+          <span>${escapeHtml((names || ids)[index] || id)}</span>
+          <button data-remove-node="${escapeHtml(id)}" data-remove-kind="${kind}" title="删除">×</button>
         </div>`).join("");
-      const options = state.nativeActions.map((name) =>
-        `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+      const rows = (id, names, kind) => `<div class="action-rows">${rowHtml(id, names, kind) || '<span class="muted">无</span>'}</div>`;
       el.innerHTML = `<div class="tag">触发器</div>
         ${field("名称", tr.name || tr.id)}
         ${field("Id", tr.id)}
         ${field("事件", named("events"))}
-        ${field("条件", named("conditions"))}
-        <div class="field"><span>动作</span><div class="action-rows">${actionRows || '<span class="muted">无动作</span>'}</div></div>
-        <div class="field"><span>添加无参动作</span>
-          <select id="addActionFunc">${options}</select></div>
-        <div class="actions"><button id="addActionBtn" class="accent">添加动作</button></div>
-        <div class="hint">增删动作会原样重生成 MapScript；若地图使用自定义 MapScript 会被拒绝。</div>`;
-      $$("[data-remove-action]").forEach((btn) => {
-        btn.onclick = () => triggerAction({ action: "remove", trigger: tr.id, call: btn.dataset.removeAction });
+        <div class="field"><span>条件</span>${rows(tr.conditions, tr.conditionNames, "Condition")}</div>
+        <div class="field"><span>动作</span>${rows(tr.actions, tr.actionNames, "Action")}</div>
+        <div class="field"><span>添加节点</span>
+          <select id="addNodeKind">
+            <option value="action">动作</option>
+            <option value="condition">条件</option>
+          </select>
+          <input id="addNodeSearch" placeholder="搜索原生函数名…">
+          <select id="addNodeFunc"></select>
+          <div id="addNodeParams"></div>
+        </div>
+        <div class="actions"><button id="addNodeBtn" class="accent">添加节点</button></div>
+        <div class="hint">支持无参/字面量参数节点；复杂表达式与自定义 FunctionDef 仍走 trigger-plan CLI。</div>`;
+      $$("[data-remove-node]").forEach((btn) => {
+        btn.onclick = () => triggerAction({ action: "remove", trigger: tr.id,
+          call: btn.dataset.removeNode, kind: btn.dataset.removeKind });
       });
-      const addBtn = $("#addActionBtn");
-      if (addBtn) addBtn.onclick = () => {
-        const fn = $("#addActionFunc")?.value;
-        if (fn) triggerAction({ action: "add", trigger: tr.id, function: fn });
+      const kindSelect = $("#addNodeKind");
+      const searchInput = $("#addNodeSearch");
+      const funcSelect = $("#addNodeFunc");
+      const paramsBox = $("#addNodeParams");
+      const addBtn = $("#addNodeBtn");
+      function renderParams() {
+        const functions = state.nativeFunctions[kindSelect.value] || [];
+        const fn = functions.find((item) => item.name === funcSelect.value);
+        if (!fn) { paramsBox.innerHTML = ""; return; }
+        const supported = new Set(["int", "fixed", "float", "bool", "string", "text"]);
+        paramsBox.innerHTML = (fn.parameters || []).map((param, index) => {
+          const type = String(param).split(" ")[0];
+          const name = String(param).split(" ").slice(1).join(" ") || `参数${index}`;
+          return `<label class="field"><span>${escapeHtml(name)} (${escapeHtml(type)})</span>
+            <input id="nodeParam${index}" type="text" data-type="${escapeHtml(type)}"></label>`;
+        }).join("") + (fn.parameters || []).some((p) => !supported.has(String(p).split(" ")[0])
+          ? '<div class="hint error">含当前 UI 不支持的参数类型，请用 CLI trigger-plan。</div>' : "");
+      }
+      function renderFunctions() {
+        const q = (searchInput.value || "").trim().toLowerCase();
+        const functions = (state.nativeFunctions[kindSelect.value] || []).filter(
+          (item) => !q || item.name.toLowerCase().includes(q));
+        funcSelect.innerHTML = functions.slice(0, 120).map((item) =>
+          `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}${item.parameters?.length ? " (" + escapeHtml(item.parameters.join(", ")) + ")" : ""}</option>`).join("");
+        renderParams();
+      }
+      kindSelect.onchange = renderFunctions;
+      searchInput.oninput = renderFunctions;
+      funcSelect.onchange = renderParams;
+      renderFunctions();
+      addBtn.onclick = () => {
+        const kind = kindSelect.value === "condition" ? "Condition" : "Action";
+        const fn = funcSelect.value;
+        if (!fn) return;
+        const parameters = Array.from(document.querySelectorAll("[id^=nodeParam]"))
+          .map((node) => node.value);
+        triggerAction({ action: "add", trigger: tr.id, kind, function: fn, parameters });
       };
       return;
     }
@@ -956,11 +1031,16 @@
     } catch (e) { toast(e.message, true); }
   }
 
-  async function loadNativeActions() {
+  async function loadNativeFunctions() {
     try {
-      const data = await api("/api/native/actions", undefined, "GET");
-      state.nativeActions = data.actions || [];
-    } catch (e) { state.nativeActions = []; }
+      const [actions, conditions] = await Promise.all([
+        api("/api/native/search?kind=action&limit=1200", undefined, "GET"),
+        api("/api/native/search?kind=condition&limit=1200", undefined, "GET"),
+      ]);
+      state.nativeFunctions = {
+        action: actions.functions || [], condition: conditions.functions || [],
+      };
+    } catch (e) { state.nativeFunctions = { action: [], condition: [] }; }
   }
 
   function openProps() {
@@ -1001,14 +1081,72 @@
     $$("#left .quick button").forEach((btn) => {
       btn.onclick = () => setTool(btn.dataset.tool);
     });
+    const triggerGraphBtn = $("#triggerGraphBtn");
+    if (triggerGraphBtn) triggerGraphBtn.onclick = () => {
+      $("#triggerGraph").innerHTML = renderTriggerGraph();
+      $("#triggerGraphDialog").classList.remove("hidden");
+    };
     const triggerSearch = $("#triggerSearch");
     if (triggerSearch) triggerSearch.oninput = () => { state.triggerQuery = triggerSearch.value; updateTriggers(); };
     const objectSearch = $("#objectSearch");
     if (objectSearch) objectSearch.oninput = () => { state.objectQuery = objectSearch.value; updateObjectList(); };
+    $("#uiBtn").onclick = async () => {
+      try {
+        const data = await api("/api/ui", undefined, "GET");
+        $("#uiSpec").value = JSON.stringify(data.spec, null, 2);
+        $("#uiPreview").innerHTML = data.svg || "";
+        $("#uiCounts").textContent = "计数：" + JSON.stringify(data.counts || {});
+        $("#uiOut").value = "build/visual_editor/ui_probe_" + Date.now() + ".SC2Map";
+        $("#uiDialog").classList.remove("hidden");
+      } catch (e) { toast(e.message, true); }
+    };
+    $("#uiRefresh").onclick = async () => {
+      try {
+        const spec = JSON.parse($("#uiSpec").value);
+        const data = await api("/api/ui/preview", { spec });
+        $("#uiPreview").innerHTML = data.svg || "";
+        $("#uiSpec").value = JSON.stringify(data.spec, null, 2);
+        $("#uiCounts").textContent = "计数：" + JSON.stringify(data.counts || {});
+      } catch (e) { toast(e.message, true); }
+    };
+    $("#uiSample").onclick = async () => {
+      try {
+        const data = await api("/api/ui/preview", { reset: true });
+        $("#uiSpec").value = JSON.stringify(data.spec, null, 2);
+        $("#uiPreview").innerHTML = data.svg || "";
+        $("#uiCounts").textContent = "计数：" + JSON.stringify(data.counts || {});
+      } catch (e) { toast(e.message, true); }
+    };
+    $("#uiBuild").onclick = async () => {
+      try {
+        const spec = JSON.parse($("#uiSpec").value);
+        const info = await api("/api/ui/build", { spec, out: $("#uiOut").value.trim() });
+        state.selected = null; state.selectedTrigger = null;
+        state.zoom = 1; state.panX = 0; state.panY = 0;
+        setInfo(info);
+        $("#uiDialog").classList.add("hidden");
+        toast("UI 探针地图已生成；点“验证 2×”做真机验收");
+      } catch (e) { toast(e.message, true); }
+    };
     $("#aiBtn").onclick = () => {
       $("#aiLog").textContent = "等待生成。";
       $("#aiOut").value = "build/visual_editor/ai_mod.SC2Map";
       $("#aiDialog").classList.remove("hidden");
+    };
+    const AI_PRESETS = {
+      tower_defense: "做一个单人星际塔防游戏，Char 地图，8 波，3 座防御塔，20 点生命，每波给 120 矿，敌人是虫族小狗，标题叫「星海塔防」",
+      tavern: "做一个星际酒馆战棋，10 回合，100 点生命，准备 4 秒，战斗 4 秒，标题叫「星海酒馆」",
+      single_unit: "做一个单一兵种作战 5v5，机枪，120 秒内，标题叫「机枪大战」",
+      coop_commander: "做一个合作任务，Mengsk 指挥官，对抗 Amon 核心，标题叫「星海合作」",
+      custom_unit: "设计一个雷兽，身上挂载虚空舰，技能是范围伤害和减速",
+      wave_defense: "做一个 2 人合作防守，Char 地图，守住 8 波，每波给 120 矿，夜晚氛围，标题叫「星海防守」",
+    };
+    const presetSelect = $("#aiPreset");
+    if (presetSelect) presetSelect.onchange = () => {
+      const key = presetSelect.value;
+      if (!key) return;
+      $("#aiBrief").value = AI_PRESETS[key] || "";
+      $("#aiMode").value = key;
     };
     $("#aiConfirm").onclick = async () => {
       const brief = $("#aiBrief").value.trim();
@@ -1021,6 +1159,7 @@
           brief,
           name: $("#aiName").value.trim() || undefined,
           template: $("#aiTemplate").value.trim() || undefined,
+          mode: $("#aiMode").value || undefined,
           players: Number($("#aiPlayers").value || 0) || undefined,
           out: $("#aiOut").value.trim() || undefined,
           force: false,
@@ -1093,6 +1232,15 @@
     $("#fitBtn").onclick = fitView;
     $("#zoomInBtn").onclick = () => { state.zoom = Math.min(24, state.zoom * 1.2); scheduleDraw(); };
     $("#zoomOutBtn").onclick = () => { state.zoom = Math.max(0.25, state.zoom / 1.2); scheduleDraw(); };
+    $("#compileBtn").onclick = async () => {
+      try {
+        toast("编译预检中…");
+        const result = await api("/api/compile", {});
+        if (result.status === "passed") toast(`编译通过（${result.checker_version || "compiler"}）`);
+        else if (result.status === "unavailable") toast(result.reason || "未找到编译器", true);
+        else toast(`编译${result.status}：${result.error_count ?? "?"} 个错误`, true);
+      } catch (e) { toast(e.message, true); }
+    };
     $("#verifyBtn").onclick = () => {
       const acc = state.info?.generatedAcceptance;
       if (acc) {
@@ -1189,6 +1337,7 @@
 
   const COMMANDS = [
     { label: "AI 生成 Mod（自然语言）", shortcut: "", run: () => $("#aiBtn").click() },
+    { label: "游戏内 UI 设计", shortcut: "", run: () => $("#uiBtn").click() },
     { label: "新建地图", shortcut: "", run: () => $("#newBtn").click() },
     { label: "打开地图", shortcut: "Ctrl+O", run: () => $("#openBtn").click() },
     { label: "另存为", shortcut: "Ctrl+S", run: () => $("#saveBtn").click() },
@@ -1196,6 +1345,7 @@
     { label: "撤销", shortcut: "Ctrl+Z", run: () => $("#undoBtn").click() },
     { label: "重做", shortcut: "Ctrl+Shift+Z", run: () => $("#redoBtn").click() },
     { label: "验证 2× + Bank", shortcut: "", run: () => $("#verifyBtn").click() },
+    { label: "Galaxy 编译预检", shortcut: "", run: () => $("#compileBtn").click() },
     { label: "适应窗口", shortcut: "", run: fitView },
     { label: "工具：选择", shortcut: "V", run: () => setTool("select") },
     { label: "工具：高度笔刷", shortcut: "H", run: () => setTool("height") },
@@ -1248,7 +1398,7 @@
     bindPalette();
     new ResizeObserver(resizeCanvas).observe($("#canvasWrap"));
     setTool("select");
-    loadNativeActions().then(refreshInfo);
+    loadNativeFunctions().then(refreshInfo);
   }
 
   boot();

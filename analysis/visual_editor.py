@@ -37,6 +37,7 @@ sys.path.insert(0, str(HERE / "gui"))
 from editor_agent import AgentMapEditor, _native_api  # noqa: E402
 import atmosphere  # noqa: E402
 import terrain_editor  # noqa: E402
+import ui_designer  # noqa: E402
 
 DEFAULT_MAP = PROJ / "mod" / "coop_melee_exp.SC2Map"
 WEB_ROOT = HERE / "gui" / "visual_editor"
@@ -68,6 +69,7 @@ class VisualEditorSession:
         self.preview_revision = -1
         self.generated_acceptance = None
         self.generated_plan = None
+        self.ui_spec = ui_designer.default_spec()
         self.lock = threading.RLock()
         self._push("打开地图")
 
@@ -151,10 +153,12 @@ class VisualEditorSession:
                 regions = editor.regions_list()["regions"]
             except Exception:
                 regions = []
+            trigger_calls = []
             try:
                 trigger_listing = editor.trigger_list()
                 triggers = trigger_listing["triggers"]
                 calls = {call["id"]: call for call in trigger_listing.get("calls", [])}
+                trigger_calls = list(calls.values())
                 for trigger in triggers:
                     name_keys = {"events": "eventNames", "conditions": "conditionNames",
                                  "actions": "actionNames"}
@@ -194,12 +198,14 @@ class VisualEditorSession:
                 "objects": objects,
                 "regions": regions,
                 "triggers": triggers,
+                "triggerCalls": trigger_calls,
                 "dependencies": dependencies,
                 "members": editor.members,
                 "validation": validation,
                 "history": self._history_payload(),
                 "generatedAcceptance": self.generated_acceptance,
                 "generatedPlan": self.generated_plan,
+                "uiSpec": self.ui_spec,
                 "previewUrl": f"/api/preview.png?rev={self.revision}",
             }
 
@@ -232,7 +238,8 @@ class VisualEditorSession:
         plan = vibe_editor.plan_from_brief(
             brief, name=name, template=payload.get("template"),
             players=payload.get("players"), waves=payload.get("waves"),
-            rounds=payload.get("rounds"), income=payload.get("income"))
+            rounds=payload.get("rounds"), income=payload.get("income"),
+            mode=payload.get("mode") or None)
         result = vibe_editor.apply_plan(plan, out, force=bool(payload.get("force")),
                                         backup=True)
         new_session = VisualEditorSession(out)
@@ -400,29 +407,58 @@ class VisualEditorSession:
     def trigger_action(self, payload: dict) -> dict:
         action = str(payload.get("action") or "")
         trigger_id = str(payload.get("trigger") or "")
+        kind = str(payload.get("kind") or "Action")
+        if kind not in ("Action", "Condition"):
+            raise VisualEditorError("kind 必须是 Action 或 Condition")
         next_path = self._next_path("trigger")
         with AgentMapEditor(self.current) as editor:
             if action == "add":
                 function = str(payload.get("function") or "")
                 if not function:
-                    raise VisualEditorError("缺少动作函数名")
+                    raise VisualEditorError("缺少函数名")
+                matches = [dict(item, function_id=fid)
+                           for fid, item in _native_api()["functions"].items()
+                           if item.get("name") == function and not item.get("event")]
+                if len(matches) != 1:
+                    raise VisualEditorError(f"原生函数无法唯一匹配: {function}")
+                spec = matches[0]
+                if kind == "Condition" and spec.get("return_type") != "bool":
+                    raise VisualEditorError(f"条件函数必须返回 bool: {function}")
+                if kind == "Action" and spec.get("return_type") != "void":
+                    raise VisualEditorError(f"动作函数必须返回 void: {function}")
                 call_id = secrets.token_hex(4).upper()
-                plan = {"operations": [
-                    {"op": "add_call", "id": call_id, "function": function},
-                    {"op": "add_ref", "trigger": trigger_id, "call": call_id,
-                     "kind": "Action"},
-                ]}
-                editor.apply_trigger_plan(plan, next_path, regenerate=True)
-                label = f"添加触发器动作 {function}"
+                operations = [{"op": "add_call", "id": call_id, "function": function}]
+                values = payload.get("parameters") or []
+                spec_params = spec.get("parameters") or []
+                if len(values) != len(spec_params):
+                    raise VisualEditorError(
+                        f"{function} 需要 {len(spec_params)} 个参数，实际 {len(values)}")
+                for index, value in enumerate(values):
+                    param_type = str(spec_params[index]).split()[0]
+                    if param_type not in ("int", "fixed", "float", "bool", "string", "text"):
+                        raise VisualEditorError(
+                            f"当前 UI 不支持参数类型 {param_type} ({spec_params[index]})")
+                    operations.append({
+                        "op": "add_parameter",
+                        "id": secrets.token_hex(4).upper(),
+                        "call": call_id, "library": "Ntve",
+                        "parameter_index": index,
+                        "value": str(value), "value_type": param_type,
+                    })
+                operations.append({"op": "add_ref", "trigger": trigger_id,
+                                   "call": call_id, "kind": kind})
+                editor.apply_trigger_plan({"operations": operations}, next_path,
+                                          regenerate=True)
+                label = f"添加触发器{'条件' if kind == 'Condition' else '动作'} {function}"
             elif action == "remove":
                 call_id = str(payload.get("call") or "")
                 plan = {"operations": [
                     {"op": "remove_ref", "trigger": trigger_id, "call": call_id,
-                     "kind": "Action"},
+                     "kind": kind},
                     {"op": "remove_call", "id": call_id},
                 ]}
                 editor.apply_trigger_plan(plan, next_path, regenerate=True)
-                label = f"删除触发器动作 {call_id}"
+                label = f"删除触发器{'条件' if kind == 'Condition' else '动作'} {call_id}"
             else:
                 raise VisualEditorError(f"未知触发器操作: {action}")
         self._commit(next_path, label)
@@ -430,11 +466,92 @@ class VisualEditorSession:
         return self.info()
 
     @staticmethod
+    def native_search(query: str = "", kind: str = "action", limit: int = 80) -> list[dict]:
+        rows = []
+        query = str(query or "").lower()
+        for fid, item in _native_api()["functions"].items():
+            if item.get("event"):
+                continue
+            if kind == "action" and item.get("return_type") != "void":
+                continue
+            if kind == "condition" and item.get("return_type") != "bool":
+                continue
+            name = item.get("name") or ""
+            if query and query not in name.lower():
+                continue
+            rows.append({
+                "library": "Ntve", "function_id": fid, "name": name,
+                "parameters": item.get("parameters") or [],
+                "return_type": item.get("return_type"),
+            })
+        return sorted(rows, key=lambda row: row["name"])[:max(1, min(2000, int(limit)))]
+
+    @staticmethod
     def native_actions() -> list[str]:
         rows = [item["name"] for item in _native_api()["functions"].values()
                 if item.get("return_type") == "void"
                 and not item.get("parameters") and not item.get("event")]
         return sorted(set(rows))
+
+    # ---------- in-game UI designer ----------
+    def ui_preview(self, payload: dict | None = None) -> dict:
+        if payload and payload.get("reset"):
+            self.ui_spec = ui_designer.default_spec()
+        if payload and payload.get("spec") is not None:
+            self.ui_spec = ui_designer.normalize_spec(payload["spec"])
+        spec = ui_designer.normalize_spec(self.ui_spec)
+        galaxy = ui_designer.generate_galaxy(spec)
+        return {"spec": spec, "svg": ui_designer.render_svg(spec),
+                "galaxy": galaxy["galaxy"], "counts": galaxy["counts"]}
+
+    def ui_build(self, payload: dict) -> dict:
+        if payload.get("spec") is not None:
+            self.ui_spec = ui_designer.normalize_spec(payload["spec"])
+        spec = ui_designer.normalize_spec(self.ui_spec)
+        galaxy = ui_designer.generate_galaxy(spec)
+        out_raw = str(payload.get("out") or "build/visual_editor/ui_probe.SC2Map")
+        out = Path(out_raw)
+        if not out.is_absolute():
+            out = (PROJ / out).resolve()
+        if out.exists() and not payload.get("force"):
+            raise VisualEditorError(f"输出已存在: {out}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+        shutil.copyfile(PROJ / "mod" / "coop_melee_exp.SC2Map", out)
+        stage = out.with_name(out.name + ".stage.SC2Map")
+        try:
+            with AgentMapEditor(out) as editor:
+                editor.add_file("UIDesignLib.galaxy",
+                                galaxy["galaxy"].encode("utf-8"), stage)
+            with AgentMapEditor(stage) as editor:
+                editor.replace("MapScript.galaxy",
+                               ui_designer.probe_map_script().encode("utf-8"), out)
+        finally:
+            if stage.exists():
+                stage.unlink()
+        new_session = VisualEditorSession(out)
+        new_session.ui_spec = spec
+        counts = galaxy["counts"]
+        new_session.generated_acceptance = {
+            "mode": "ui", "section": "ui", "bank": galaxy["bank"],
+            "min_controls": counts["controls"], "min_buttons": counts["buttons"],
+            "min_labels": counts["labels"], "min_board_rows": counts["board_rows"],
+            "min_text_tags": counts["text_tags"], "require_tick": False,
+        }
+        new_session.generated_plan = {
+            "mode": "ui", "template": "runtime", "name": spec["title"],
+            "bank": galaxy["bank"], "output": str(out),
+            "operations": ["ui:probe_map"],
+        }
+        return new_session
+
+    def compile_map(self, payload: dict | None = None) -> dict:
+        import galaxy_preflight
+        payload = payload or {}
+        result = galaxy_preflight.run_preflight(
+            self.current, compiler=payload.get("compiler"), mode=payload.get("mode") or "warn",
+            extra_args=["--compile-mode", "saved", "--expected-source", "saved"])
+        return result
 
     # ---------- save ----------
     def save_as(self, out_path: str | os.PathLike[str], *, force: bool = False) -> dict:
@@ -563,6 +680,13 @@ class SessionStore:
             self.session = new_session
             return self.session
 
+    def ui_build(self, payload: dict) -> VisualEditorSession:
+        with self.lock:
+            if self.session is None:
+                self.session = VisualEditorSession(DEFAULT_MAP)
+            self.session = self.session.ui_build(payload)
+            return self.session
+
     def get(self) -> VisualEditorSession:
         with self.lock:
             if self.session is None:
@@ -606,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/style.css":
                 return self._serve_file(WEB_ROOT / "style.css", "text/css; charset=utf-8")
             if path == "/api/health":
-                return _json_response(self, {"ok": True, "version": "1.58.0"})
+                return _json_response(self, {"ok": True, "version": "1.60.0"})
             if path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()
@@ -621,8 +745,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if path == "/api/ui":
+                return _json_response(self, STORE.get().ui_preview())
             if path == "/api/native/actions":
                 return _json_response(self, {"actions": VisualEditorSession.native_actions()})
+            if path == "/api/native/search":
+                query = urllib.parse.parse_qs(parsed.query)
+                q = (query.get("q") or [""])[0]
+                kind = (query.get("kind") or ["action"])[0]
+                limit = (query.get("limit") or ["200"])[0]
+                return _json_response(self, {"functions": VisualEditorSession.native_search(q, kind, int(limit))})
             if path.startswith("/api/jobs/"):
                 job = JOBS.get(path.rsplit("/", 1)[-1])
                 if job is None:
@@ -667,6 +799,13 @@ class Handler(BaseHTTPRequestHandler):
                 return _json_response(self, STORE.get().update_metadata(payload))
             if path == "/api/trigger/action":
                 return _json_response(self, STORE.get().trigger_action(payload))
+            if path == "/api/ui/preview":
+                return _json_response(self, STORE.get().ui_preview(payload))
+            if path == "/api/ui/build":
+                session = STORE.ui_build(payload)
+                return _json_response(self, session.info())
+            if path == "/api/compile":
+                return _json_response(self, STORE.get().compile_map(payload))
             if path == "/api/verify":
                 return _json_response(self, JOBS.start_verify(STORE.get(), payload))
             raise VisualEditorError(f"未知路径: {path}")
