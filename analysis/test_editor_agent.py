@@ -2238,19 +2238,19 @@ class VisualEditorTests(unittest.TestCase):
             self.assertEqual(len(session.preview_bytes()), len(session.preview_bytes()))
             edited = session.edit_terrain({
                 "op": "height", "x": 40, "y": 40, "radius": 2, "delta": 0.25})
-            self.assertEqual("Height +0.25 @ 40,40", edited["history"]["entries"][-1]["label"])
+            self.assertEqual("高度 +0.25 @ 40,40", edited["history"]["entries"][-1]["label"])
             self.assertGreater(edited["grid"]["heights"][40 * 129 + 40], 8.0)
             undone = session.undo()
             self.assertEqual(0, undone["history"]["index"])
             self.assertFalse(undone["history"]["canUndo"])
             redone = session.redo()
             self.assertEqual(1, redone["history"]["index"])
-            self.assertEqual("Height +0.25 @ 40,40", redone["history"]["entries"][1]["label"])
+            self.assertEqual("高度 +0.25 @ 40,40", redone["history"]["entries"][1]["label"])
             placed = session.edit_object({
                 "action": "place", "kind": "ObjectUnit", "type": "Marine",
                 "x": 50, "y": 50, "z": 0, "player": 1})
             object_id = placed["objects"][-1]["id"]
-            self.assertEqual("Place Marine @ 50,50", placed["history"]["entries"][-1]["label"])
+            self.assertEqual("放置 Marine @ 50,50", placed["history"]["entries"][-1]["label"])
             deleted = session.edit_object({"action": "delete", "id": object_id})
             self.assertNotIn(object_id, [item["id"] for item in deleted["objects"]])
             with tempfile.TemporaryDirectory() as td:
@@ -2303,6 +2303,45 @@ class VisualEditorTests(unittest.TestCase):
                     time.sleep(0.02)
             self.assertEqual("passed", current["status"])
             self.assertTrue(current["result"]["passed"])
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_trigger_action_add_and_remove(self):
+        import visual_editor
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            trigger_id = session.info()["triggers"][0]["id"]
+            self.assertIn("MeleeInitResources", visual_editor.VisualEditorSession.native_actions())
+            added = session.trigger_action({
+                "action": "add", "trigger": trigger_id, "function": "MeleeInitResources"})
+            actions = added["triggers"][0]["actions"]
+            self.assertEqual(5, len(actions))
+            call_id = actions[-1]
+            removed = session.trigger_action({
+                "action": "remove", "trigger": trigger_id, "call": call_id})
+            self.assertEqual(4, len(removed["triggers"][0]["actions"]))
+            self.assertIn("添加触发器动作", added["history"]["entries"][-1]["label"])
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_metadata_cliff_and_trigger_names(self):
+        import visual_editor
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            info = session.info()
+            self.assertIn("name", info["metadata"])
+            trigger = info["triggers"][0]
+            self.assertIn("TriggerAddEventMapInit", trigger["eventNames"])
+            self.assertIn("MeleeInitResources", trigger["actionNames"])
+            self.assertEqual(4, info["grid"]["cliffLevels"][0])
+            edited = session.edit_terrain({
+                "op": "cliff", "x": 20, "y": 20, "radius": 2, "level": 6})
+            self.assertIn("悬崖", edited["history"]["entries"][-1]["label"])
+            self.assertEqual(6, edited["grid"]["cliffLevels"][20 * 128 + 20])
+            updated = session.update_metadata({
+                "name": "中文测试地图", "author": "测试作者", "description": "描述"})
+            self.assertEqual("中文测试地图", updated["metadata"]["name"])
+            self.assertEqual("测试作者", updated["metadata"]["author"])
         finally:
             shutil.rmtree(session.workdir, ignore_errors=True)
 

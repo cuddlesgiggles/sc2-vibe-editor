@@ -34,7 +34,7 @@ PROJ = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "gui"))
 
-from editor_agent import AgentMapEditor  # noqa: E402
+from editor_agent import AgentMapEditor, _native_api  # noqa: E402
 import atmosphere  # noqa: E402
 import terrain_editor  # noqa: E402
 
@@ -67,7 +67,7 @@ class VisualEditorSession:
         self.preview_path = self.workdir / "preview.png"
         self.preview_revision = -1
         self.lock = threading.RLock()
-        self._push("Open")
+        self._push("打开地图")
 
     # ---------- history ----------
     def _push(self, label: str) -> None:
@@ -150,13 +150,31 @@ class VisualEditorSession:
             except Exception:
                 regions = []
             try:
-                triggers = editor.trigger_list()["triggers"]
+                trigger_listing = editor.trigger_list()
+                triggers = trigger_listing["triggers"]
+                calls = {call["id"]: call for call in trigger_listing.get("calls", [])}
+                for trigger in triggers:
+                    name_keys = {"events": "eventNames", "conditions": "conditionNames",
+                                 "actions": "actionNames"}
+                    for key, name_key in name_keys.items():
+                        ids = trigger.get(key) or []
+                        trigger[name_key] = [
+                            (calls.get(element_id) or {}).get("name") or element_id
+                            for element_id in ids
+                        ]
             except Exception:
                 triggers = []
             try:
-                dependencies = editor.document_info()["dependencies"]
+                document_info = editor.document_info()
+                dependencies = document_info["dependencies"]
+                document_fields = document_info["fields"]
             except Exception:
                 dependencies = []
+                document_fields = {}
+            try:
+                metadata = editor.document_metadata()
+            except Exception:
+                metadata = {"name": "", "author": "", "description": "", "all": {}}
             try:
                 validation = editor.validate(self.current)
             except Exception as exc:
@@ -167,6 +185,8 @@ class VisualEditorSession:
                 "current": str(self.current),
                 "revision": self.revision,
                 "map": editor.map_info(),
+                "metadata": metadata,
+                "document": document_fields,
                 "terrain": terrain,
                 "grid": grids,
                 "objects": objects,
@@ -203,16 +223,22 @@ class VisualEditorSession:
                     raise VisualEditorError("height delta 单次不能超过 2.0")
                 with AgentMapEditor(self.current) as editor:
                     grids = terrain_editor.terrain_grids(editor)
+                    descriptor = terrain_editor.parse_descriptor(
+                        editor.read(terrain_editor.TERRAIN_XML))
                 width, height = grids["width"], grids["height"]
+                qscale = descriptor["quantizeScale"]
+                qbias = descriptor["quantizeBias"]
+                min_height = (-qbias) * descriptor["scale"][2] + descriptor["offset"][2]
+                max_height = (65535 * qscale - qbias) * descriptor["scale"][2] + descriptor["offset"][2]
                 for vy in range(max(0, y - radius), min(height, y + radius + 1)):
                     for vx in range(max(0, x - radius), min(width, x + radius + 1)):
                         if (vx - x) ** 2 + (vy - y) ** 2 > radius * radius + radius:
                             continue
                         value = grids["heights"][vy * width + vx] + delta
-                        value = max(-0.95, min(8.95, value))
+                        value = max(min_height, min(max_height, value))
                         plan.append({"op": "set-height", "x": vx, "y": vy,
                                      "height": value})
-                label = f"Height {'+' if delta >= 0 else ''}{delta:g} @ {x},{y}"
+                label = f"高度 {'+' if delta >= 0 else ''}{delta:g} @ {x},{y}"
             elif op == "flags":
                 value = int(payload.get("value", 0))
                 if not 0 <= value <= 255:
@@ -228,7 +254,7 @@ class VisualEditorSession:
                             continue
                         plan.append({"op": "set-flags", "x": cx, "y": cy,
                                      "flags": value})
-                label = f"Flags {value} @ {x},{y}"
+                label = f"路径标记 {value} @ {x},{y}"
             elif op == "texture":
                 layer = int(payload.get("layer", 0))
                 if not 0 <= layer < 8:
@@ -245,7 +271,26 @@ class VisualEditorSession:
                         plan.append({"op": "set-texture", "x": cx, "y": cy,
                                      "weights": weights,
                                      "texture": int(payload.get("texture", layer))})
-                label = f"Texture {layer} @ {x},{y}"
+                label = f"纹理 层{layer} #{int(payload.get('texture', layer))} @ {x},{y}"
+            elif op == "cliff":
+                level = int(payload.get("level", 4))
+                if not 0 <= level <= 15:
+                    raise VisualEditorError("悬崖等级必须是 0..15")
+                with AgentMapEditor(self.current) as editor:
+                    grid = terrain_editor.terrain_grids(editor)
+                cliff_w, cliff_h = grid["cliffWidth"], grid["cliffHeight"]
+                center_x, center_y = x // 2, y // 2
+                cliff_radius = max(1, (radius + 1) // 2)
+                for cy in range(max(0, center_y - cliff_radius),
+                                min(cliff_h, center_y + cliff_radius + 1)):
+                    for cx in range(max(0, center_x - cliff_radius),
+                                    min(cliff_w, center_x + cliff_radius + 1)):
+                        plan.append({
+                            "op": "set-cliff", "x": cx, "y": cy,
+                            "flags": 1, "cliffId": 1, "variation": 0,
+                            "cliffLevel": level,
+                        })
+                label = f"悬崖 等级{level} @ {x},{y}"
             else:
                 raise VisualEditorError(f"未知地形操作: {op}")
             if not plan:
@@ -273,10 +318,10 @@ class VisualEditorSession:
                     rotation=None if payload.get("rotation") is None else str(payload["rotation"]),
                     scale=None if payload.get("scale") is None else str(payload["scale"]),
                     player=None if payload.get("player") is None else int(payload["player"]))
-                label = f"Place {payload.get('type')} @ {payload.get('x')},{payload.get('y')}"
+                label = f"放置 {payload.get('type')} @ {payload.get('x')},{payload.get('y')}"
             elif action == "delete":
                 result = editor.remove_object(str(payload.get("id") or ""), next_path)
-                label = f"Delete {payload.get('id')}"
+                label = f"删除对象 {payload.get('id')}"
             elif action == "move":
                 position = None
                 if payload.get("x") is not None and payload.get("y") is not None:
@@ -288,7 +333,7 @@ class VisualEditorSession:
                     rotation=None if payload.get("rotation") is None else str(payload["rotation"]),
                     scale=None if payload.get("scale") is None else str(payload["scale"]),
                     player=None if payload.get("player") is None else int(payload["player"]))
-                label = f"Move {payload.get('id')}"
+                label = f"移动/修改 {payload.get('id')}"
             else:
                 raise VisualEditorError(f"未知对象操作: {action}")
         self._commit(next_path, label)
@@ -304,15 +349,55 @@ class VisualEditorSession:
                 result = editor.create_region(
                     str(payload.get("name") or "Region"),
                     center, str(payload.get("radius") or "4"), next_path)
-                label = f"Create region {payload.get('name')}"
+                label = f"创建区域 {payload.get('name')}"
             elif action == "delete":
                 result = editor.remove_region(str(payload.get("id") or ""), next_path)
-                label = f"Delete region {payload.get('id')}"
+                label = f"删除区域 {payload.get('id')}"
             else:
                 raise VisualEditorError(f"未知区域操作: {action}")
         self._commit(next_path, label)
         self.preview_revision = -1
         return self.info()
+
+    # ---------- triggers ----------
+    def trigger_action(self, payload: dict) -> dict:
+        action = str(payload.get("action") or "")
+        trigger_id = str(payload.get("trigger") or "")
+        next_path = self._next_path("trigger")
+        with AgentMapEditor(self.current) as editor:
+            if action == "add":
+                function = str(payload.get("function") or "")
+                if not function:
+                    raise VisualEditorError("缺少动作函数名")
+                call_id = secrets.token_hex(4).upper()
+                plan = {"operations": [
+                    {"op": "add_call", "id": call_id, "function": function},
+                    {"op": "add_ref", "trigger": trigger_id, "call": call_id,
+                     "kind": "Action"},
+                ]}
+                editor.apply_trigger_plan(plan, next_path, regenerate=True)
+                label = f"添加触发器动作 {function}"
+            elif action == "remove":
+                call_id = str(payload.get("call") or "")
+                plan = {"operations": [
+                    {"op": "remove_ref", "trigger": trigger_id, "call": call_id,
+                     "kind": "Action"},
+                    {"op": "remove_call", "id": call_id},
+                ]}
+                editor.apply_trigger_plan(plan, next_path, regenerate=True)
+                label = f"删除触发器动作 {call_id}"
+            else:
+                raise VisualEditorError(f"未知触发器操作: {action}")
+        self._commit(next_path, label)
+        self.preview_revision = -1
+        return self.info()
+
+    @staticmethod
+    def native_actions() -> list[str]:
+        rows = [item["name"] for item in _native_api()["functions"].values()
+                if item.get("return_type") == "void"
+                and not item.get("parameters") and not item.get("event")]
+        return sorted(set(rows))
 
     # ---------- save ----------
     def save_as(self, out_path: str | os.PathLike[str], *, force: bool = False) -> dict:
@@ -329,6 +414,20 @@ class VisualEditorSession:
             validation = editor.validate(out)
         return {"output": str(out), "validation": validation,
                 "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}
+
+    def update_metadata(self, payload: dict) -> dict:
+        fields = {}
+        for key in ("name", "author", "description"):
+            if payload.get(key) is not None:
+                fields[key] = str(payload[key])
+        if not fields:
+            raise VisualEditorError("至少提供名称/作者/描述之一")
+        next_path = self._next_path("metadata")
+        with AgentMapEditor(self.current) as editor:
+            editor.set_metadata(next_path, **fields)
+        self._commit(next_path, "地图属性")
+        self.preview_revision = -1
+        return self.info()
 
 
 class JobManager:
@@ -389,6 +488,33 @@ class SessionStore:
             self.session = VisualEditorSession(path)
             return self.session
 
+    def new(self, payload: dict) -> VisualEditorSession:
+        name = str(payload.get("name") or "新地图").strip() or "新地图"
+        safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name)[:40]
+        out_raw = str(payload.get("out") or f"build/visual_editor/{safe}.SC2Map").strip()
+        out = Path(out_raw)
+        if not out.is_absolute():
+            out = (PROJ / out).resolve()
+        if out.exists():
+            raise VisualEditorError(f"输出已存在: {out}")
+        template = str(payload.get("template") or "runtime")
+        if template not in ("runtime", "base5", "arcade"):
+            raise VisualEditorError("template 必须是 runtime/base5/arcade")
+        command = [sys.executable, str(HERE / "sc2_editor.py"), "new",
+                   "--template", template, "--out", str(out),
+                   "--name", name, "--author", str(payload.get("author") or "Agent"),
+                   "--force"]
+        players = payload.get("players")
+        if players:
+            command += ["--players", str(int(players))]
+        proc = subprocess.run(command, cwd=str(PROJ), capture_output=True,
+                              text=True, encoding="utf-8", errors="replace")
+        if proc.returncode != 0:
+            raise VisualEditorError(f"新建地图失败: {(proc.stderr or proc.stdout)[-500:]}")
+        with self.lock:
+            self.session = VisualEditorSession(out)
+            return self.session
+
     def get(self) -> VisualEditorSession:
         with self.lock:
             if self.session is None:
@@ -432,7 +558,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/style.css":
                 return self._serve_file(WEB_ROOT / "style.css", "text/css; charset=utf-8")
             if path == "/api/health":
-                return _json_response(self, {"ok": True, "version": "0.1"})
+                return _json_response(self, {"ok": True, "version": "1.57.0"})
             if path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()
@@ -447,6 +573,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if path == "/api/native/actions":
+                return _json_response(self, {"actions": VisualEditorSession.native_actions()})
             if path.startswith("/api/jobs/"):
                 job = JOBS.get(path.rsplit("/", 1)[-1])
                 if job is None:
@@ -466,6 +594,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/open":
                 session = STORE.open(payload.get("path") or DEFAULT_MAP)
                 return _json_response(self, session.info())
+            if path == "/api/new":
+                session = STORE.new(payload)
+                return _json_response(self, session.info())
             if path == "/api/terrain":
                 return _json_response(self, STORE.get().edit_terrain(payload))
             if path == "/api/object":
@@ -481,6 +612,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/save":
                 return _json_response(self, STORE.get().save_as(
                     payload.get("out") or "", force=bool(payload.get("force"))))
+            if path == "/api/metadata":
+                return _json_response(self, STORE.get().update_metadata(payload))
+            if path == "/api/trigger/action":
+                return _json_response(self, STORE.get().trigger_action(payload))
             if path == "/api/verify":
                 return _json_response(self, JOBS.start_verify(STORE.get(), payload))
             raise VisualEditorError(f"未知路径: {path}")

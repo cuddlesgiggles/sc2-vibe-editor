@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SC2 Visual Editor</title>
+  <title>SC2 可视化编辑器</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -11,135 +11,221 @@
   <header id="topbar">
     <div class="brand">
       <span class="logo">◆</span>
-      <span>SC2 Visual Editor</span>
-      <span class="badge">runtime-first</span>
+      <span>SC2 可视化编辑器</span>
+      <span class="badge">运行时优先</span>
     </div>
     <div class="toolbar">
-      <button id="openBtn" title="Open map (Ctrl+O)">Open map</button>
-      <button id="saveBtn" title="Save map as (Ctrl+S)">Save as</button>
+      <button id="newBtn" title="新建地图">新建</button>
+      <button id="openBtn" title="打开地图 (Ctrl+O)">打开地图</button>
+      <button id="saveBtn" title="另存为 (Ctrl+S)">另存为</button>
+      <button id="propsBtn" title="地图属性">地图属性</button>
       <span class="sep"></span>
-      <button id="undoBtn" title="Undo (Ctrl+Z)">↶</button>
-      <button id="redoBtn" title="Redo (Ctrl+Shift+Z)">↷</button>
+      <button id="undoBtn" title="撤销 (Ctrl+Z)">↶ 撤销</button>
+      <button id="redoBtn" title="重做 (Ctrl+Shift+Z)">↷ 重做</button>
       <span class="sep"></span>
-      <button id="verifyBtn" class="accent">Verify 2×</button>
-      <button id="themeBtn" title="Toggle theme">Light</button>
+      <button id="fitBtn" title="适应窗口">适应</button>
+      <button id="zoomOutBtn" title="缩小">−</button>
+      <button id="zoomInBtn" title="放大">+</button>
+      <span class="sep"></span>
+      <button id="verifyBtn" class="accent">验证 2×</button>
+      <button id="themeBtn" title="切换主题">浅色</button>
     </div>
-    <div class="topstatus" id="topStatus">No map open</div>
+    <div class="topstatus" id="topStatus">未打开地图</div>
   </header>
 
   <main>
     <aside id="left">
-      <div class="panel-title">Map</div>
-      <div id="mapSummary" class="muted">Open a map to begin.</div>
+      <div class="panel-title">地图</div>
+      <div id="mapSummary" class="muted">请打开一张地图。</div>
       <div class="tabs">
-        <button data-tab="layers" class="active">Layers</button>
-        <button data-tab="triggers">Triggers</button>
-        <button data-tab="history">History</button>
+        <button data-tab="layers" class="active">图层</button>
+        <button data-tab="objects">对象</button>
+        <button data-tab="triggers">触发器</button>
+        <button data-tab="history">历史</button>
+        <button data-tab="overview">概览</button>
       </div>
       <div id="panel-layers" class="tab-panel">
-        <label class="row"><input type="checkbox" data-layer="terrain" checked> Terrain</label>
-        <label class="row"><input type="checkbox" data-layer="units" checked> Units</label>
-        <label class="row"><input type="checkbox" data-layer="doodads" checked> Doodads</label>
-        <label class="row"><input type="checkbox" data-layer="points" checked> Points</label>
-        <label class="row"><input type="checkbox" data-layer="regions" checked> Regions</label>
-        <div class="hint">右键拖拽平移；滚轮缩放；Ctrl+K 命令面板。</div>
+        <label class="row"><input type="checkbox" data-layer="terrain" checked> 地形</label>
+        <label class="row"><input type="checkbox" data-layer="flags"> 路径标记</label>
+        <label class="row"><input type="checkbox" data-layer="cliffs"> 悬崖等级</label>
+        <label class="row"><input type="checkbox" data-layer="units" checked> 单位</label>
+        <label class="row"><input type="checkbox" data-layer="doodads" checked> 装饰物</label>
+        <label class="row"><input type="checkbox" data-layer="points" checked> 出生点/点</label>
+        <label class="row"><input type="checkbox" data-layer="regions" checked> 区域</label>
+        <div class="hint">右键拖拽平移；滚轮缩放；Ctrl+K 命令面板。红=flags 0，橙=1，蓝=3，紫=其它。</div>
+      </div>
+      <div id="panel-objects" class="tab-panel hidden">
+        <input id="objectSearch" class="panel-input" placeholder="搜索对象类型或 Id…">
+        <div id="objectList" class="list muted">无对象。</div>
       </div>
       <div id="panel-triggers" class="tab-panel hidden">
-        <div id="triggerList" class="list muted">No triggers.</div>
+        <input id="triggerSearch" class="panel-input" placeholder="搜索触发器…">
+        <div id="triggerList" class="list muted">无触发器。</div>
       </div>
       <div id="panel-history" class="tab-panel hidden">
-        <div id="historyList" class="list muted">No history.</div>
+        <div id="historyList" class="list muted">无历史。</div>
       </div>
-      <div class="panel-title">Quick actions</div>
+      <div id="panel-overview" class="tab-panel hidden">
+        <div id="overviewInfo" class="muted">—</div>
+      </div>
+      <div class="panel-title">快捷工具</div>
       <div class="quick">
-        <button data-tool="select">Select</button>
-        <button data-tool="height">Height</button>
-        <button data-tool="flags">Flags</button>
-        <button data-tool="texture">Texture</button>
-        <button data-tool="unit">Place unit</button>
-        <button data-tool="doodad">Place doodad</button>
-        <button data-tool="point">Start loc</button>
-        <button data-tool="region">Region</button>
+        <button data-tool="select" title="选择 (V)">选择</button>
+        <button data-tool="height" title="高度笔刷 (H)">高度</button>
+        <button data-tool="flags" title="路径标记笔刷 (F)">路径标记</button>
+        <button data-tool="texture" title="纹理笔刷 (T)">纹理</button>
+        <button data-tool="cliff" title="悬崖等级笔刷 (C)">悬崖</button>
+        <button data-tool="unit" title="放置单位 (U)">放单位</button>
+        <button data-tool="doodad" title="放置装饰物 (D)">放装饰物</button>
+        <button data-tool="point" title="放置出生点 (P)">出生点</button>
+        <button data-tool="region" title="创建圆形区域 (R)">区域</button>
       </div>
+      <div class="hint">当前工具：<span id="toolName">选择</span></div>
     </aside>
 
     <section id="viewport">
       <div id="canvasWrap">
         <canvas id="canvas"></canvas>
-        <div id="empty" class="empty">Open a map to begin.</div>
-        <div id="brushHud" class="brush-hud hidden">Brush: radius 2</div>
+        <div id="empty" class="empty">请打开一张地图。</div>
+        <div id="brushHud" class="brush-hud hidden">笔刷：半径 2</div>
       </div>
       <div id="statusbar">
-        <span id="statusMap">No map</span>
+        <span id="statusMap">未打开</span>
         <span id="statusCursor">—</span>
         <span id="statusZoom">100%</span>
-        <span id="statusDirty">clean</span>
+        <span id="statusDirty">未修改</span>
       </div>
     </section>
 
     <aside id="right">
-      <div class="panel-title">Inspector</div>
-      <div id="inspector" class="muted">Nothing selected.</div>
-      <div class="panel-title">Problems</div>
+      <div class="panel-title">检查器</div>
+      <div id="inspector" class="muted">未选择对象。</div>
+      <div class="panel-title">小地图</div>
+      <canvas id="minimap" width="264" height="264"></canvas>
+      <div class="panel-title">检查结果</div>
       <div id="problems" class="muted">—</div>
     </aside>
   </main>
 </div>
 
+<datalist id="unitTypes">
+  <option value="Marine">机枪兵</option>
+  <option value="Zergling">跳虫</option>
+  <option value="Roach">蟑螂</option>
+  <option value="Hydralisk">刺蛇</option>
+  <option value="Ultralisk">雷兽</option>
+  <option value="Zealot">狂热者</option>
+  <option value="Stalker">追猎者</option>
+  <option value="Immortal">不朽者</option>
+  <option value="VoidRay">虚空辉光舰</option>
+  <option value="Battlecruiser">战列巡航舰</option>
+  <option value="Reaper">死神</option>
+  <option value="Viper">飞蛇</option>
+  <option value="SCV">SCV</option>
+  <option value="Probe">探机</option>
+  <option value="Drone">雄蜂</option>
+  <option value="Medivac">医疗运输机</option>
+  <option value="SiegeTank">攻城坦克</option>
+  <option value="Thor">雷神</option>
+  <option value="Mutalisk">异龙</option>
+  <option value="Baneling">毒爆虫</option>
+  <option value="Colossus">巨像</option>
+</datalist>
+
 <div id="openDialog" class="modal hidden">
   <div class="dialog">
-    <h2>Open map</h2>
-    <p class="muted">输入本机 .SC2Map 路径，或使用默认 runtime 模板。</p>
+    <h2>打开地图</h2>
+    <p class="muted">输入本机 .SC2Map 路径，或直接使用默认运行时模板。</p>
     <input id="openPath" type="text" spellcheck="false">
     <div class="dialog-actions">
-      <button data-close="openDialog">Cancel</button>
-      <button id="openConfirm" class="accent">Open</button>
+      <button id="openDefault" title="mod/coop_melee_exp.SC2Map">使用默认模板</button>
+      <button data-close="openDialog">取消</button>
+      <button id="openConfirm" class="accent">打开</button>
+    </div>
+  </div>
+</div>
+
+<div id="newDialog" class="modal hidden">
+  <div class="dialog">
+    <h2>新建地图</h2>
+    <p class="muted">从运行时模板新建一张地图；新图会成为当前工作副本。</p>
+    <div class="grid2">
+      <label>模板
+        <select id="newTemplate">
+          <option value="runtime">runtime（带可用内部 GameData）</option>
+          <option value="base5">base5</option>
+          <option value="arcade">arcade</option>
+        </select>
+      </label>
+      <label>人类槽位 <input id="newPlayers" type="number" value="2" min="1" max="14"></label>
+    </div>
+    <label class="field">名称 <input id="newName" type="text" value="新地图"></label>
+    <label class="field">作者 <input id="newAuthor" type="text" value="Agent"></label>
+    <label class="field">输出路径 <input id="newOut" type="text" placeholder="build/visual_editor/新地图.SC2Map"></label>
+    <div class="dialog-actions">
+      <button data-close="newDialog">取消</button>
+      <button id="newConfirm" class="accent">创建</button>
     </div>
   </div>
 </div>
 
 <div id="saveDialog" class="modal hidden">
   <div class="dialog">
-    <h2>Save map as</h2>
+    <h2>另存为</h2>
     <p class="muted">工作副本另存为；原图不会被覆盖。</p>
     <input id="savePath" type="text" spellcheck="false">
     <label class="row"><input id="saveForce" type="checkbox"> 覆盖已存在文件</label>
     <div class="dialog-actions">
-      <button data-close="saveDialog">Cancel</button>
-      <button id="saveConfirm" class="accent">Save</button>
+      <button data-close="saveDialog">取消</button>
+      <button id="saveConfirm" class="accent">保存</button>
+    </div>
+  </div>
+</div>
+
+<div id="propsDialog" class="modal hidden">
+  <div class="dialog">
+    <h2>地图属性</h2>
+    <p class="muted">修改 DocumentHeader 中的名称/作者/描述；保存后进入历史，可撤销。</p>
+    <label class="field">名称 <input id="propName" type="text"></label>
+    <label class="field">作者 <input id="propAuthor" type="text"></label>
+    <label class="field">描述 <textarea id="propDesc" rows="3"></textarea></label>
+    <div id="propInfo" class="muted"></div>
+    <div class="dialog-actions">
+      <button data-close="propsDialog">取消</button>
+      <button id="propsConfirm" class="accent">应用</button>
     </div>
   </div>
 </div>
 
 <div id="verifyDialog" class="modal hidden">
   <div class="dialog wide">
-    <h2>Runtime verify</h2>
-    <p class="muted">启动 SC2 两次进图，并读取 Bank 断言。游戏窗口需要在前台。</p>
+    <h2>运行时验证</h2>
+    <p class="muted">启动 SC2 连续两次进图，并读取 Bank 断言。游戏窗口需要在前台。</p>
     <div class="grid2">
-      <label>Bank <input id="verifyBank" value="VibeVisual"></label>
-      <label>Mode
+      <label>Bank 名 <input id="verifyBank" value="VibeVisual"></label>
+      <label>验证模式
         <select id="verifyMode">
-          <option value="basic">basic</option>
-          <option value="terrain">terrain</option>
-          <option value="trigger_graph">trigger_graph</option>
-          <option value="custom_unit">custom_unit</option>
-          <option value="wave_defense">wave_defense</option>
+          <option value="basic">基础（只验进图+Bank 刷新）</option>
+          <option value="terrain">地形（ground/cliff/texture）</option>
+          <option value="trigger_graph">触发器图（action/marker/token）</option>
+          <option value="custom_unit">自定义单位</option>
+          <option value="wave_defense">波次防守</option>
         </select>
       </label>
-      <label>Section <input id="verifySection" value="wave"></label>
-      <label>Tries <input id="verifyTries" type="number" value="2" min="2" max="5"></label>
+      <label>Bank 分段 <input id="verifySection" value="wave"></label>
+      <label>尝试次数 <input id="verifyTries" type="number" value="2" min="2" max="5"></label>
     </div>
-    <pre id="verifyLog" class="log">Idle.</pre>
+    <pre id="verifyLog" class="log">空闲。</pre>
     <div class="dialog-actions">
-      <button data-close="verifyDialog">Close</button>
-      <button id="verifyConfirm" class="accent">Start verify</button>
+      <button data-close="verifyDialog">关闭</button>
+      <button id="verifyConfirm" class="accent">开始验证</button>
     </div>
   </div>
 </div>
 
 <div id="commandPalette" class="modal hidden">
   <div class="palette">
-    <input id="commandInput" placeholder="Type a command…" autocomplete="off">
+    <input id="commandInput" placeholder="输入命令…" autocomplete="off">
     <div id="commandList" class="command-list"></div>
   </div>
 </div>

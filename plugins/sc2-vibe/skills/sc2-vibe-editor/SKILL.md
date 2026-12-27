@@ -588,22 +588,27 @@ artifactLast, leaderboardRows, leaderboardTop, textTags, surrendered, status, ti
   不做语义解码。
 - 回归模板：`build/ab/terrain_2026-12-25/`；全量 185/185。
 
-### 4.11 交互式可视化编辑器（visual-editor，v1.56.0）
+### 4.11 交互式可视化编辑器（visual-editor，v1.57.0）
 
 - 启动：`python analysis/sc2_editor.py visual-editor --map <图> --port 8765`
   （或 `python analysis/visual_editor.py --map <图>`）；浏览器打开
-  `http://127.0.0.1:8765/`。
-- 前端布局参考 Strata：左侧 Map/Layers/Triggers/History，中间可缩放俯视地图，
-  右侧 Inspector/Problems；顶部工具栏 + Ctrl+K 命令面板；深浅主题。
-- 工具：Select（V）、Height（H）、Flags（F）、Texture（T）、Place unit（U）、
-  Place doodad（D）、Start loc（P）、Region（R）。地形笔刷在鼠标释放时一次性提交；
-  右键拖拽平移、滚轮缩放。
-- 所有编辑走工作副本 + 全量快照历史（最多 64 步），原图不覆盖；`Save as` 另存，
-  保存走 HET/BET 保偏移写入。
-- `Verify 2×` 内嵌 `vibe_editor verify`（两轮进图 + Bank），支持 basic/terrain/
-  trigger_graph/custom_unit/wave_defense 模式；后台 job 轮询显示日志。
-- 边界：2D 俯视，不是 3D 模型视口；触发器/Data/Assets 面板只读；区域仅圆形创建/删除；
-  没有原生编辑器保存校验。全量 188/188；截图 `build/visual_editor/`。
+  `http://127.0.0.1:8765/`。**界面全中文**。
+- 布局参考 Strata：左侧地图/图层/对象/触发器/历史/概览，中间可缩放俯视地图，
+  右侧检查器/小地图/检查结果；顶部新建/打开/另存/地图属性/撤销/重做/适应/缩放/验证/主题；
+  Ctrl+K 中文命令面板。
+- 工具：选择(V)、高度(H)、路径标记(F)、纹理(T)、悬崖(C)、放单位(U)、
+  放装饰物(D)、出生点(P)、区域(R)。地形笔刷松开鼠标提交；右键拖拽平移、滚轮缩放。
+- 新建/打开/另存/地图属性（名称/作者/描述）；对象列表搜索、对象属性编辑
+  （X/Y/Z/朝向/缩放/玩家）、定位/删除；圆形区域创建/选中/删除；小地图点击定位。
+- 触发器：搜索、显示事件/条件/动作名、增删无参动作（重生成 MapScript；自定义
+  MapScript 会拒绝）。数据/资源只有成员列表，尚无编辑面板。
+- 图层叠加：路径标记（0 红/1 橙/2 默认/3 蓝/其它紫）、悬崖等级（基线不叠加）。
+- 所有编辑走工作副本 + 全量快照历史（最多 64 步），历史标签中文；原图不覆盖；
+  另存走 HET/BET 保偏移写入。
+- `验证 2×` 内嵌 `vibe_editor verify`（两轮进图 + Bank），支持 basic/terrain/
+  trigger_graph/custom_unit/wave_defense；后台 job 轮询显示中文状态。
+- 边界：2D 俯视，不是 3D 模型视口；Data/Assets 编辑未做；触发器仅无参动作；
+  没有原生编辑器保存校验。全量 190/190；截图 `build/visual_editor/cn_v4_trigger.png` 等。
 
 ## 5. 验收口径
 

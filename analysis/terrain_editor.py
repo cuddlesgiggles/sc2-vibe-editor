@@ -640,10 +640,18 @@ def terrain_grids(editor) -> dict:
     flags = list(flags_data[flags_header["dataOffset"]:
                            flags_header["dataOffset"]
                            + flags_header["width"] * flags_header["height"]])
+    cliff_data = editor.read(SYNC_CLIFF_LEVEL)
+    cliff_levels = []
+    for index in range(flags_header["width"] * flags_header["height"]):
+        raw = struct.unpack_from("<H", cliff_data, 32 + 2 * index)[0]
+        cliff_levels.append(min(15, (raw + 8) >> 4))
     return {
         "width": width, "height": height,
         "cellWidth": flags_header["width"], "cellHeight": flags_header["height"],
+        "cliffWidth": descriptor["cliffWidth"],
+        "cliffHeight": descriptor["cliffHeight"],
         "heights": heights, "syncHeights": sync_heights, "flags": flags,
+        "cliffLevels": cliff_levels,
     }
 
 

@@ -3799,3 +3799,20 @@ v1.23.0 已补神器能量三技能）。
   （`build/visual_editor/full_tests_188_final2.out`）；版本 **1.56.0**。
 - 边界：2D 俯视，不是 Strata 的 3D 模型视口；触发器/Data/Assets 面板尚未做编辑；
   区域只支持圆形创建/删除；没有原生编辑器保存校验。
+
+### v1.57.0（2026-12-27）：可视化编辑器中文化 + 功能补齐
+
+- **全中文界面**：index.html/app.js/style.css 全部中文化（按钮/面板/工具/检查器/
+  对话框/命令面板/历史/提示/错误）。
+- **后端新增**：
+  - `info()` 增加 `metadata`（DocumentHeader 名称/作者/描述）、`document` 字段、
+    触发器 `eventNames/conditionNames/actionNames`；`terrain_grids` 增加 `cliffLevels`。
+  - `/api/new`（新建 runtime/base5/arcade 地图）、`/api/metadata`（地图属性）、
+    `/api/trigger/action`（无参动作增删并重生成 MapScript）、`/api/native/actions`。
+  - `edit_terrain` 增加 `cliff` 操作；高度范围按 quantize 参数动态计算。
+  - 历史标签中文化。
+- **前端新增**：新建/地图属性对话框、对象列表+搜索+属性编辑、触发器搜索+
+  动作增删、悬崖笔刷、路径/悬崖叠加层、纹理下拉、小地图、缩放/适应、
+  区域选中/删除、常用单位 datalist、中文命令面板。
+- 测试：新增 `test_metadata_cliff_and_trigger_names`、
+  `test_trigger_action_add_and_remove`；全量回归 **190/190**。

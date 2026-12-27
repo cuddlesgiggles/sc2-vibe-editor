@@ -70,3 +70,13 @@ analysis/gui/visual_editor/app.js         Canvas 视口/工具/Inspector/历史/
 - 对象移动已有后端 API，UI 暂未接入拖拽。
 - 区域只支持圆形；无相机、灯光、过场编辑。
 - 没有原版编辑器的保存/编译真值校验；仍以两次进图+Bank 为运行时验收。
+
+## v1.57.0 更新（2026-12-27）
+
+- 界面全中文；新增新建地图、地图属性编辑、对象列表/搜索/属性编辑、
+  触发器搜索与无参动作增删、悬崖等级笔刷、路径/悬崖叠加层、小地图、
+  缩放/适应、区域选中/删除、常用单位下拉。
+- 后端新增 `/api/new`、`/api/metadata`、`/api/trigger/action`、
+  `/api/native/actions`；`terrain_grids` 返回 `cliffLevels`。
+- 剩余边界：仍是 2D 俯视；Data/Assets 编辑未做；触发器仅无参动作；
+  没有原生编辑器保存校验。

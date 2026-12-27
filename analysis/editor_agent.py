@@ -722,6 +722,19 @@ class AgentMapEditor:
                 dependencies.append({"raw": raw, "name": name, "file": file_path})
         return {"fields": fields, "dependencies": dependencies}
 
+    def document_metadata(self) -> dict:
+        """读取 DocumentHeader 里的名字/作者/描述等字符串（只读）。"""
+        try:
+            strings = self._document_header_strings(self.read("DocumentHeader"))
+        except (KeyError, ValueError, struct.error):
+            strings = {}
+        return {
+            "name": strings.get("DocInfo/Name", ""),
+            "author": strings.get("DocInfo/Author", ""),
+            "description": strings.get("DocInfo/DescLong", ""),
+            "all": strings,
+        }
+
     def add_dependency(self, dependency: str, out_path: str | os.PathLike[str]) -> dict:
         dependency = str(dependency).strip()
         data = self._add_dependency_bytes(self.read("DocumentInfo"), dependency)
