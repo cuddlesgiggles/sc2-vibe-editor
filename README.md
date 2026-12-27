@@ -926,3 +926,4 @@ python -m analysis.atmosphere apply <map> <out> --preset char-detail \
 - 新增测试：`test_ui_designer_spec_preview_and_build`、
   `test_verify_plan_ui_mode`、`test_trigger_action_with_parameters_and_condition`；
   全量回归 **194/194**；版本 **1.60.0**。
+- UI/触发器五竞品对照见 `references/ui-trigger-benchmark-2026-12-28.md`。
