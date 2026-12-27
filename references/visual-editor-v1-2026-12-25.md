@@ -80,3 +80,10 @@ analysis/gui/visual_editor/app.js         Canvas 视口/工具/Inspector/历史/
   `/api/native/actions`；`terrain_grids` 返回 `cliffLevels`。
 - 剩余边界：仍是 2D 俯视；Data/Assets 编辑未做；触发器仅无参动作；
   没有原生编辑器保存校验。
+
+## v1.58.0 更新（2026-12-27）
+
+- 可视化编辑器新增 **AI 生成 Mod**：自然语言 brief → `vibe_editor` plan/apply →
+  新地图 + 运行时 mod，自动打开；保存 `generatedAcceptance/generatedPlan`。
+- `验证 2×` 可勾选“使用生成计划验收”，自动采用计划 Bank/section/mode/gamedata/testmod。
+- 端到端实测：雷兽+虚空舰双技能 6.5 秒生成，`use_plan` 两轮进图 + Bank `passed=true`。

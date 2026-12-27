@@ -889,3 +889,15 @@ python -m analysis.atmosphere apply <map> <out> --preset char-detail \
   - 悬崖等级笔刷、路径标记/悬崖等级叠加层、纹理下拉选择
   - 小地图、缩放/适应按钮、区域选中/删除、常用单位下拉
 - 全量回归 **190/190**；版本 **1.57.0**。
+
+**可视化编辑器 AI 生成 Mod（v1.58.0，2026-12-27）**：
+
+- 编辑器顶部新增 **AI 生成**：输入自然语言 brief，可选择名称/模板/玩家数/输出路径；
+  后端调用 `vibe_editor.plan_from_brief` + `apply_plan` 生成地图与运行时 mod，
+  生成后自动切换会话并显示生成计划（mode/template/Bank/输出）。
+- `验证 2×` 会自动采用生成计划的 acceptance（Bank/section/mode/gamedata/testmod），
+  一键完成「描述 → 生成 → 两次进图 + Bank 验收」。
+- 实测：`设计一个雷兽，身上挂载虚空舰，技能是范围伤害和减速`
+  → `custom_unit` 6.5 秒生成 `ai_mod_api.SC2Map`（40 成员）→ `use_plan` 验证
+  `passed=true`（两次已进图，Bank 新鲜，spawned=1/casts=11/slowed=1/unitLife=1200）。
+- 版本 **1.58.0**。

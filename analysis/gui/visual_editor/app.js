@@ -396,6 +396,7 @@
       <div class="field"><span>尺寸 / 地形</span><div>${t.width}×${t.height} · ${escapeHtml(t.tileSet || "?")} · uv ${escapeHtml(t.uvtiling || "?")}</div></div>
       <div class="field"><span>玩家槽位</span><div>${players.length} 个（控制器：${escapeHtml(players.map((p) => p.controller).join(", ") || "—")}）</div></div>
       <div class="field"><span>依赖</span><div>${deps.length ? deps.map((d) => escapeHtml(d.file || d.raw)).join("<br>") : "无"}</div></div>
+      ${info.generatedPlan ? `<div class="field"><span>生成计划</span><div>${escapeHtml(info.generatedPlan.mode || "")} · ${escapeHtml(info.generatedPlan.template || "")} · Bank ${escapeHtml(info.generatedPlan.bank || "")}<br>${escapeHtml(info.generatedPlan.output || "")}</div></div>` : ""}
       <div class="field"><span>成员（${(info.members || []).length}）</span>
         <div class="member-list">${(info.members || []).map((name) => `<div>${escapeHtml(name)}</div>`).join("")}</div></div>`;
   }
@@ -1004,6 +1005,38 @@
     if (triggerSearch) triggerSearch.oninput = () => { state.triggerQuery = triggerSearch.value; updateTriggers(); };
     const objectSearch = $("#objectSearch");
     if (objectSearch) objectSearch.oninput = () => { state.objectQuery = objectSearch.value; updateObjectList(); };
+    $("#aiBtn").onclick = () => {
+      $("#aiLog").textContent = "等待生成。";
+      $("#aiOut").value = "build/visual_editor/ai_mod.SC2Map";
+      $("#aiDialog").classList.remove("hidden");
+    };
+    $("#aiConfirm").onclick = async () => {
+      const brief = $("#aiBrief").value.trim();
+      if (!brief) { toast("请先输入 brief", true); return; }
+      const button = $("#aiConfirm");
+      button.disabled = true;
+      $("#aiLog").textContent = "正在生成（plan → apply）…";
+      try {
+        const info = await api("/api/generate", {
+          brief,
+          name: $("#aiName").value.trim() || undefined,
+          template: $("#aiTemplate").value.trim() || undefined,
+          players: Number($("#aiPlayers").value || 0) || undefined,
+          out: $("#aiOut").value.trim() || undefined,
+          force: false,
+        });
+        state.selected = null; state.selectedTrigger = null;
+        state.zoom = 1; state.panX = 0; state.panY = 0;
+        setInfo(info);
+        const plan = info.generatedPlan || {};
+        $("#aiLog").textContent = `完成：mode=${plan.mode || "?"} · template=${plan.template || "?"} · bank=${plan.bank || "?"}
+输出：${plan.output || info.current}`;
+        toast("Mod 已生成并打开");
+      } catch (e) {
+        $("#aiLog").textContent = "生成失败：" + e.message;
+        toast(e.message, true);
+      } finally { button.disabled = false; }
+    };
     $("#newBtn").onclick = () => {
       $("#newOut").value = "build/visual_editor/new_map.SC2Map";
       $("#newDialog").classList.remove("hidden");
@@ -1061,6 +1094,15 @@
     $("#zoomInBtn").onclick = () => { state.zoom = Math.min(24, state.zoom * 1.2); scheduleDraw(); };
     $("#zoomOutBtn").onclick = () => { state.zoom = Math.max(0.25, state.zoom / 1.2); scheduleDraw(); };
     $("#verifyBtn").onclick = () => {
+      const acc = state.info?.generatedAcceptance;
+      if (acc) {
+        $("#verifyBank").value = acc.bank || "VibeVisual";
+        if (acc.mode) $("#verifyMode").value = acc.mode;
+        $("#verifySection").value = acc.section || "wave";
+        $("#verifyUsePlan").checked = true;
+      } else {
+        $("#verifyUsePlan").checked = false;
+      }
       $("#verifyLog").textContent = "空闲。";
       $("#verifyDialog").classList.remove("hidden");
     };
@@ -1093,9 +1135,11 @@
     if (mode === "basic") acceptance.require_tick = false;
     if (mode === "terrain") acceptance.min_ground = 0;
     try {
+      const usePlan = $("#verifyUsePlan").checked && !!state.info?.generatedAcceptance;
       const job = await api("/api/verify", {
         bank: $("#verifyBank").value.trim() || "VibeVisual",
         acceptance,
+        use_plan: usePlan,
         tries: Number($("#verifyTries").value || 2),
       });
       state.job = job;
@@ -1144,6 +1188,7 @@
   }
 
   const COMMANDS = [
+    { label: "AI 生成 Mod（自然语言）", shortcut: "", run: () => $("#aiBtn").click() },
     { label: "新建地图", shortcut: "", run: () => $("#newBtn").click() },
     { label: "打开地图", shortcut: "Ctrl+O", run: () => $("#openBtn").click() },
     { label: "另存为", shortcut: "Ctrl+S", run: () => $("#saveBtn").click() },

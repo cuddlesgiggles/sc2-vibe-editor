@@ -16,6 +16,7 @@
     </div>
     <div class="toolbar">
       <button id="newBtn" title="新建地图">新建</button>
+      <button id="aiBtn" title="用自然语言生成 Mod">AI 生成</button>
       <button id="openBtn" title="打开地图 (Ctrl+O)">打开地图</button>
       <button id="saveBtn" title="另存为 (Ctrl+S)">另存为</button>
       <button id="propsBtn" title="地图属性">地图属性</button>
@@ -145,6 +146,27 @@
   </div>
 </div>
 
+<div id="aiDialog" class="modal hidden">
+  <div class="dialog wide">
+    <h2>AI 生成 Mod</h2>
+    <p class="muted">用自然语言描述玩法/单位/技能；调用主插件 plan → apply 生成新地图和运行时 mod。</p>
+    <label class="field">自然语言 brief
+      <textarea id="aiBrief" rows="4" placeholder="例：设计一个雷兽，身上挂载虚空舰，技能是范围伤害和减速"></textarea>
+    </label>
+    <div class="grid2">
+      <label>地图名称 <input id="aiName" type="text" placeholder="自动从 brief 推导"></label>
+      <label>模板 <input id="aiTemplate" type="text" value="runtime" placeholder="runtime/base5/arcade"></label>
+      <label>玩家数 <input id="aiPlayers" type="number" value="2" min="1" max="4"></label>
+      <label>输出路径 <input id="aiOut" type="text" placeholder="build/visual_editor/ai_mod.SC2Map"></label>
+    </div>
+    <pre id="aiLog" class="log">等待生成。</pre>
+    <div class="dialog-actions">
+      <button data-close="aiDialog">取消</button>
+      <button id="aiConfirm" class="accent">生成并打开</button>
+    </div>
+  </div>
+</div>
+
 <div id="newDialog" class="modal hidden">
   <div class="dialog">
     <h2>新建地图</h2>
@@ -215,6 +237,7 @@
       <label>Bank 分段 <input id="verifySection" value="wave"></label>
       <label>尝试次数 <input id="verifyTries" type="number" value="2" min="2" max="5"></label>
     </div>
+    <label class="row"><input id="verifyUsePlan" type="checkbox" checked> 使用生成计划验收（若有）</label>
     <pre id="verifyLog" class="log">空闲。</pre>
     <div class="dialog-actions">
       <button data-close="verifyDialog">关闭</button>

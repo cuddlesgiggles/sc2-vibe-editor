@@ -22,7 +22,7 @@ for path in (PROJ / "analysis", PROJ / "analysis" / "gui"):
 
 import vibe_editor  # noqa: E402
 
-SERVER_INFO = {"name": "sc2-vibe", "version": "1.57.0"}
+SERVER_INFO = {"name": "sc2-vibe", "version": "1.58.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS = [

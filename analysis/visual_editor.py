@@ -66,6 +66,8 @@ class VisualEditorSession:
         self.revision = 0
         self.preview_path = self.workdir / "preview.png"
         self.preview_revision = -1
+        self.generated_acceptance = None
+        self.generated_plan = None
         self.lock = threading.RLock()
         self._push("打开地图")
 
@@ -196,6 +198,8 @@ class VisualEditorSession:
                 "members": editor.members,
                 "validation": validation,
                 "history": self._history_payload(),
+                "generatedAcceptance": self.generated_acceptance,
+                "generatedPlan": self.generated_plan,
                 "previewUrl": f"/api/preview.png?rev={self.revision}",
             }
 
@@ -208,6 +212,39 @@ class VisualEditorSession:
                     include_objects=False)
                 self.preview_revision = self.revision
             return self.preview_path.read_bytes()
+
+    def generate_mod(self, payload: dict) -> dict:
+        """自然语言 brief -> vibe plan -> apply -> 新会话（自定义单位/塔防/酒馆/合作等）。"""
+        import vibe_editor
+        brief = str(payload.get("brief") or "").strip()
+        if not brief:
+            raise VisualEditorError("brief 不能为空")
+        name = str(payload.get("name") or "").strip() or None
+        out_raw = str(payload.get("out") or "").strip()
+        if not out_raw:
+            safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in (name or "ai_mod"))[:32] or "ai_mod"
+            out_raw = f"build/visual_editor/{safe}.SC2Map"
+        out = Path(out_raw)
+        if not out.is_absolute():
+            out = (PROJ / out).resolve()
+        if out.exists() and not payload.get("force"):
+            raise VisualEditorError(f"输出已存在: {out}")
+        plan = vibe_editor.plan_from_brief(
+            brief, name=name, template=payload.get("template"),
+            players=payload.get("players"), waves=payload.get("waves"),
+            rounds=payload.get("rounds"), income=payload.get("income"))
+        result = vibe_editor.apply_plan(plan, out, force=bool(payload.get("force")),
+                                        backup=True)
+        new_session = VisualEditorSession(out)
+        new_session.generated_acceptance = dict(plan.get("acceptance") or {})
+        new_session.generated_plan = {
+            "mode": plan.get("mode"), "template": plan.get("template"),
+            "name": plan.get("lobby", {}).get("name"),
+            "bank": plan.get("script", {}).get("bank"),
+            "operations": result.get("operations"),
+            "output": str(out),
+        }
+        return new_session
 
     # ---------- terrain ----------
     def edit_terrain(self, payload: dict) -> dict:
@@ -437,8 +474,11 @@ class JobManager:
 
     def start_verify(self, session: VisualEditorSession, payload: dict) -> dict:
         job_id = "job_" + secrets.token_hex(5)
-        acceptance = dict(payload.get("acceptance") or {})
-        bank = str(payload.get("bank") or "VibeVisual")
+        if payload.get("use_plan") and getattr(session, "generated_acceptance", None):
+            acceptance = dict(session.generated_acceptance)
+        else:
+            acceptance = dict(payload.get("acceptance") or {})
+        bank = str(payload.get("bank") or (acceptance.get("bank") if acceptance else None) or "VibeVisual")
         tries = max(2, int(payload.get("tries", 2)))
         wait = max(10.0, float(payload.get("wait", 45)))
         plan_path = session.workdir / f"accept-{job_id}.json"
@@ -515,6 +555,14 @@ class SessionStore:
             self.session = VisualEditorSession(out)
             return self.session
 
+    def generate(self, payload: dict) -> VisualEditorSession:
+        with self.lock:
+            if self.session is None:
+                self.session = VisualEditorSession(DEFAULT_MAP)
+            new_session = self.session.generate_mod(payload)
+            self.session = new_session
+            return self.session
+
     def get(self) -> VisualEditorSession:
         with self.lock:
             if self.session is None:
@@ -558,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/style.css":
                 return self._serve_file(WEB_ROOT / "style.css", "text/css; charset=utf-8")
             if path == "/api/health":
-                return _json_response(self, {"ok": True, "version": "1.57.0"})
+                return _json_response(self, {"ok": True, "version": "1.58.0"})
             if path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()
@@ -596,6 +644,9 @@ class Handler(BaseHTTPRequestHandler):
                 return _json_response(self, session.info())
             if path == "/api/new":
                 session = STORE.new(payload)
+                return _json_response(self, session.info())
+            if path == "/api/generate":
+                session = STORE.generate(payload)
                 return _json_response(self, session.info())
             if path == "/api/terrain":
                 return _json_response(self, STORE.get().edit_terrain(payload))

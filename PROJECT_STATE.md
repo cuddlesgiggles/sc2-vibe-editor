@@ -3816,3 +3816,16 @@ v1.23.0 已补神器能量三技能）。
   区域选中/删除、常用单位 datalist、中文命令面板。
 - 测试：新增 `test_metadata_cliff_and_trigger_names`、
   `test_trigger_action_add_and_remove`；全量回归 **190/190**。
+
+### v1.58.0（2026-12-27）：可视化编辑器 AI 生成 Mod 闭环
+
+- `/api/generate`：brief → `vibe_editor.plan_from_brief` + `apply_plan` → 新会话；
+  `info` 增加 `generatedAcceptance` / `generatedPlan`。
+- `/api/verify` 支持 `use_plan=true`，JobManager 优先使用生成计划 acceptance
+  （Bank/section/mode/gamedata/testmod）。
+- 前端新增“AI 生成”对话框；验证对话框自动填充生成计划并默认使用计划验收。
+- 端到端实测（`build/visual_editor/ai_mod_api.SC2Map`）：
+  brief=“设计一个雷兽，身上挂载虚空舰，技能是范围伤害和减速” → custom_unit
+  6.5 秒生成 40 成员地图 → `use_plan` 两轮进图 + Bank `passed=true`
+  （spawned=1/casts=11/slowed=1/unitLife=1200/tick=31）。
+- 版本 **1.58.0**；全量回归仍 190/190。

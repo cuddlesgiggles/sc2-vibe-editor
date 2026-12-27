@@ -565,3 +565,11 @@ skills/sc2-vibe-editor/SKILL.md
   悬崖等级笔刷、路径标记/悬崖叠加层、小地图、缩放/适应、区域选中/删除、单位下拉。
 - 历史记录中文标签；`/api/new`、`/api/metadata`、`/api/trigger/action`、`/api/native/actions`。
 - 全量回归 **190/190**。
+
+## v1.58.0（2026-12-27）
+
+- 可视化编辑器新增 **AI 生成 Mod**：自然语言 brief → `vibe_editor` plan/apply →
+  新地图 + 运行时 mod；生成后自动打开并记录生成计划（mode/template/Bank/输出）。
+- `验证 2×` 支持“使用生成计划验收”：自动采用计划 acceptance（Bank/section/mode/
+  gamedata/testmod），完成「描述 → 生成 → 两次进图 + Bank」闭环。
+- 实测雷兽+虚空舰双技能：6.5 秒生成，`use_plan` 验证 `passed=true`。
