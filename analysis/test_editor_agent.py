@@ -3338,6 +3338,43 @@ class SingleUnitTests(unittest.TestCase):
                 self.assertTrue(any(offset > 32767
                                     for offset, _, _, _ in editor.map.blocks))
 
+    def test_coop_custom_commander_plan_and_script(self):
+        import vibe_editor
+        spec = {
+            "key": "vesper", "name": "Vesper", "resource": "Aether",
+            "resource_start": 60, "resource_max": 100, "resource_regen": 3,
+            "blurb": "Original Aether engineer.", "units": ["Zealot", "Stalker", "Immortal"],
+            "color": "Terran",
+            "abilities": [
+                {"slot": 0, "id": "VesperLance", "name": "Aether Lance", "hotkey": "Q",
+                 "cost": 30, "cooldown": 9, "damage": 420},
+                {"slot": 1, "id": "VesperCadre", "name": "Wraith Cadre", "hotkey": "W",
+                 "cost": 45, "cooldown": 18, "spawn": "Stalker", "spawn_count": 4},
+                {"slot": 2, "id": "VesperStarfall", "name": "Starfall", "hotkey": "E",
+                 "cost": 75, "cooldown": 40, "damage": 1100},
+                {"slot": 3, "id": "VesperAegis", "name": "Aegis Bastion", "hotkey": "R",
+                 "cost": 35, "cooldown": 28, "spawn": "PhotonCannon", "spawn_count": 1},
+            ],
+        }
+        plan = vibe_editor.plan_from_brief(
+            "做一个合作任务，湮灭快车，Vesper，普通难度，等级成长，三项精通各 3 点，威望 1",
+            custom_commander=spec)
+        self.assertEqual("coop_commander", plan["mode"])
+        self.assertEqual("runtime", plan["template"])
+        self.assertEqual(4, plan["gameplay"]["commander"])
+        self.assertEqual(4, plan["gameplay"]["select_ui"]["tiles"])
+        self.assertEqual("Vesper", plan["gameplay"]["commanders"][3]["name"])
+        script = vibe_editor.generate_script(plan)
+        self.assertIn('gv_cmdName[3] = "Vesper";', script)
+        self.assertIn('gv_resName[3] = "Aether";', script)
+        self.assertIn('gv_casterName[3] = "AgentCoopCasterVesper";', script)
+        self.assertIn('gv_unitT0[3] = "Zealot";', script)
+        self.assertIn('gv_kitAbil[12] = "AgentCoopVesperLance";', script)
+        gamedata = json.dumps(plan["gamedata"], ensure_ascii=False)
+        self.assertIn("AgentCoopCasterVesper", gamedata)
+        self.assertIn("AgentCoopVesperLance", gamedata)
+        self.assertIn("AgentCoopVesperAegis", gamedata)
+
     def test_coop_commander_progression_data(self):
         import vibe_editor
         brief = ("做一个合作任务，蒙斯克，15 级成长，每 3 秒升一级，"

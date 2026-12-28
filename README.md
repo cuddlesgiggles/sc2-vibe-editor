@@ -926,4 +926,15 @@ python -m analysis.atmosphere apply <map> <out> --preset char-detail \
 - 新增测试：`test_ui_designer_spec_preview_and_build`、
   `test_verify_plan_ui_mode`、`test_trigger_action_with_parameters_and_condition`；
   全量回归 **194/194**；版本 **1.60.0**。
+
+**原创合作指挥官（v1.61.0，2026-12-28）**：
+
+- `coop_commander_editor` 支持 `custom_commander`：第 4 名原创指挥官的
+  name/resource/units/abilities(4)/portrait/color/blurb；选择界面 4 tile、
+  CUnit/Abil/Effect/Button/UserData 全部生成，MCP `sc2_vibe_plan` 可传 `custom_commander`。
+- 实测原创指挥官 **Vesper — 星海余烬**：2 轮进图+Bank `passed=true`
+  （commander=4、kitSlots=4、2/2 火车、level 15、perks 10、mastery 9、prestige 1）。
+- 自定义指挥官默认用 `runtime` 模板，避开 base5 大 AbilData 的 `e_fileCorrupt`。
+- 设计、spec 与证据见 `references/coop-commander-vesper.md`；全量回归 **195/195**；
+  版本 **1.61.0**。
 - UI/触发器五竞品对照见 `references/ui-trigger-benchmark-2026-12-28.md`。

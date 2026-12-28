@@ -120,6 +120,88 @@ COMMANDERS = {
         )},
 }
 
+from contextlib import contextmanager
+
+
+def _gq(value: str) -> str:
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def normalize_custom_commander(raw: dict) -> dict:
+    if not isinstance(raw, dict):
+        raise ValueError("custom_commander 必须是对象")
+    name = str(raw.get("name") or "").strip()
+    if not name:
+        raise ValueError("custom_commander.name 不能为空")
+    key = str(raw.get("key") or "".join(ch if ch.isalnum() else "_" for ch in name.lower())).strip("_") or "custom"
+    resource = str(raw.get("resource") or "Aether")
+    units = list(raw.get("units") or [])
+    if len(units) != 3:
+        raise ValueError("custom_commander.units 必须是 3 个单位 ID")
+    abilities_raw = raw.get("abilities") or []
+    if len(abilities_raw) != 4:
+        raise ValueError("custom_commander.abilities 必须正好 4 个")
+    abilities = []
+    for index, item in enumerate(abilities_raw):
+        if not isinstance(item, dict):
+            raise ValueError(f"abilities[{index}] 必须是对象")
+        ability = {
+            "slot": int(item.get("slot", index)),
+            "id": str(item.get("id") or f"{key.title()}{['Strike','Summon','Nuke','Bunker'][index]}"),
+            "name": str(item.get("name") or f"Ability {index + 1}"),
+            "hotkey": str(item.get("hotkey") or "QWER"[index]),
+            "cost": int(item.get("cost", 25)),
+            "cooldown": int(item.get("cooldown", 10)),
+            "charge_max": int(item.get("charge_max", 2)),
+            "charge_use": int(item.get("charge_use", 1)),
+            "charge_time": int(item.get("charge_time", 30)),
+            "icon": str(item.get("icon") or r"Assets\Textures\btn-ability-terran-pointdefenselaser.dds"),
+        }
+        if "damage" in item and item["damage"] is not None:
+            ability["damage"] = int(item["damage"])
+        elif "spawn" in item and item["spawn"]:
+            ability["spawn"] = str(item["spawn"])
+            ability["spawn_count"] = int(item.get("spawn_count", 1))
+            ability["spawn_range"] = int(item.get("spawn_range", 4))
+        else:
+            raise ValueError(f"abilities[{index}] 需要 damage 或 spawn")
+        if not re.fullmatch(r"[A-Za-z0-9_]+", ability["id"]):
+            raise ValueError(f"abilities[{index}].id 无效: {ability['id']!r}")
+        abilities.append(ability)
+    slots = [ab["slot"] for ab in abilities]
+    if sorted(slots) != [0, 1, 2, 3]:
+        raise ValueError("custom_commander.abilities slot 必须覆盖 0..3")
+    abilities.sort(key=lambda ab: ab["slot"])
+    return {
+        "key": key, "name": name, "resource": resource,
+        "resource_start": int(raw.get("resource_start", 60)),
+        "resource_max": int(raw.get("resource_max", 100)),
+        "resource_regen": int(raw.get("resource_regen", 3)),
+        "blurb": str(raw.get("blurb") or f"{name} — original co-op commander."),
+        "portrait": str(raw.get("portrait") or r"Assets\Textures\btn-unit-protoss-carrier.dds"),
+        "units": tuple(str(u) for u in units),
+        "color": str(raw.get("color") or "Terran"),
+        "abilities": tuple(abilities),
+    }
+
+
+@contextmanager
+def _with_custom_commander(spec: dict | None):
+    if not spec:
+        yield
+        return
+    cid = 4
+    previous = COMMANDERS.get(cid)
+    COMMANDERS[cid] = spec
+    try:
+        yield cid
+    finally:
+        if previous is None:
+            COMMANDERS.pop(cid, None)
+        else:
+            COMMANDERS[cid] = previous
+
+
 DIFFICULTIES = {
     1: {"name": "Casual", "scale": 0.75, "wave": 4},
     2: {"name": "Normal", "scale": 1.0, "wave": 5},
@@ -281,9 +363,17 @@ def commanders_payload() -> dict:
     return payload
 
 
-def plan_from_brief(brief: str) -> dict:
+def plan_from_brief(brief: str, custom_commander: dict | None = None) -> dict:
+    if custom_commander:
+        spec = normalize_custom_commander(custom_commander)
+        with _with_custom_commander(spec):
+            return _plan_from_brief(brief, spec)
+    return _plan_from_brief(brief, None)
+
+
+def _plan_from_brief(brief: str, custom_commander: dict | None = None) -> dict:
     brief = " ".join(str(brief).split())
-    commander = commander_from_brief(brief)
+    commander = 4 if custom_commander else commander_from_brief(brief)
     difficulty = difficulty_from_brief(brief)
     mission = mission_from_brief(brief)
     mission_info = MISSIONS[mission]
@@ -333,6 +423,7 @@ def plan_from_brief(brief: str) -> dict:
             "deploy_button": True,
         },
         "commanders": [commanders_payload()[cid] for cid in sorted(COMMANDERS)],
+        "custom_commander": custom_commander,
         "progression": progression,
     }
     acceptance = {
@@ -371,7 +462,7 @@ def plan_from_brief(brief: str) -> dict:
     }
     return {
         "mode": "coop_commander",
-        "template": "base5",
+        "template": "runtime" if custom_commander else "base5",
         "players": 3,
         "lobby": {
             "name": "Vibe Co-op: %s - %s" % (mission_info["title"], info["name"]),
@@ -849,13 +940,22 @@ int gv_tick;
 int gv_status;
 int gv_resourceMax;
 int gv_resourceRegen;
-string[12] gv_kitAbil;
-string[12] gv_kitName;
-int[12] gv_kitCost;
-int[12] gv_kitCd;
-int[3] gv_kitStart;
-int[3] gv_kitMax;
-int[3] gv_kitRegen;
+string[16] gv_kitAbil;
+string[16] gv_kitName;
+int[16] gv_kitCost;
+int[16] gv_kitCd;
+int[4] gv_kitStart;
+int[4] gv_kitMax;
+int[4] gv_kitRegen;
+string[4] gv_cmdName;
+string[4] gv_resName;
+string[4] gv_casterName;
+string[4] gv_cmdBlurb;
+string[4] gv_cmdPortrait;
+string[4] gv_cmdUnits;
+string[4] gv_unitT0;
+string[4] gv_unitT1;
+string[4] gv_unitT2;
 string gv_lastNarrative;
 int gv_board;
 int gv_cmdDlg;
@@ -883,7 +983,7 @@ int gv_masteryResourcePoints;
 int gv_prestige;
 int gv_progNextTick;
 int gv_btnSelReady;
-int[3] gv_btnSel;
+int[4] gv_btnSel;
 int[3] gv_btnSelDiff;
 int[3] gv_btnCmd;
 int[3] gv_btnDiff;
@@ -899,16 +999,12 @@ trigger gt_handler;
 
 string ccCommanderName(int c)
 {
-    if (c == 2) { return "Stetmann"; }
-    if (c == 3) { return "Tychus"; }
-    return "Mengsk";
+    return gv_cmdName[c - 1];
 }
 
 string ccResourceName(int c)
 {
-    if (c == 2) { return "Egonergy"; }
-    if (c == 3) { return "Gear"; }
-    return "Imperial Mandate";
+    return gv_resName[c - 1];
 }
 
 string ccStrikeName(int c)
@@ -953,9 +1049,7 @@ int ccKitCd(int slot)
 
 string ccCasterType()
 {
-    if (gv_commander == 2) { return "AgentCoopCasterStetmann"; }
-    if (gv_commander == 3) { return "AgentCoopCasterTychus"; }
-    return "AgentCoopCasterMengsk";
+    return gv_casterName[gv_commander - 1];
 }
 
 string ccProgCommander()
@@ -1176,9 +1270,7 @@ string ccKitSummary(int c)
     string tag;
     int i;
     s = "";
-    if (c == 2) { tag = "Egonergy"; }
-    else if (c == 3) { tag = "Gear"; }
-    else { tag = "Imperial Mandate"; }
+    tag = gv_resName[c - 1];
     for (i = 0; i < 4; i += 1) {
         if (i > 0) { s = s + "   |   "; }
         s = s + gv_kitName[(c - 1) * 4 + i]
@@ -1196,19 +1288,9 @@ string ccDifficultyName(int d)
 
 string ccUnitType(int commander, int tier)
 {
-    if (commander == 2) {
-        if (tier >= 2) { return "Ultralisk"; }
-        if (tier == 1) { return "Hydralisk"; }
-        return "Zergling";
-    }
-    if (commander == 3) {
-        if (tier >= 2) { return "Thor"; }
-        if (tier == 1) { return "Marauder"; }
-        return "Reaper";
-    }
-    if (tier >= 2) { return "Thor"; }
-    if (tier == 1) { return "Marauder"; }
-    return "Marine";
+    if (tier >= 2) { return gv_unitT2[commander - 1]; }
+    if (tier == 1) { return gv_unitT1[commander - 1]; }
+    return gv_unitT0[commander - 1];
 }
 
 int ccAllyCommander()
@@ -1936,6 +2018,17 @@ void ccRefreshSelect()
                 StringToText(ccCommanderName(3)), PlayerGroupSingle(CC_PLAYER));
         }
     }
+    if (gv_btnSel[3] != 0) {
+        if (gv_selPick == 4) {
+            libNtve_gf_SetDialogItemText(gv_btnSel[3],
+                StringToText("> " + ccCommanderName(4) + " <"),
+                PlayerGroupSingle(CC_PLAYER));
+        }
+        else {
+            libNtve_gf_SetDialogItemText(gv_btnSel[3],
+                StringToText(ccCommanderName(4)), PlayerGroupSingle(CC_PLAYER));
+        }
+    }
     if (gv_btnSelDiff[0] != 0) {
         if (gv_selDiffPick == 1) {
             libNtve_gf_SetDialogItemText(gv_btnSelDiff[0],
@@ -1990,8 +2083,8 @@ void ccOpenSelectScreen()
     libNtve_gf_CreateDialogItemLabel(gv_selDlg, 960, 24, c_anchorTop, 0, 64,
         StringToText("Oblivion Express - co-op mission"), Color(70.0, 70.0, 70.0),
         false, 2.0);
-    for (i = 0; i < 3; i += 1) {
-        px = -340 + i * 340;
+    for (i = 0; i < @@SEL_COUNT@@; i += 1) {
+        px = @@SEL_X_START@@ + i * @@SEL_X_STEP@@;
         libNtve_gf_CreateDialogItemLabel(gv_selDlg, 300, 24, c_anchorTop, px, 104,
             StringToText(ccCommanderName(i + 1)), Color(100.0, 100.0, 100.0),
             true, 2.0);
@@ -2120,6 +2213,7 @@ bool ccHandler(bool testConds, bool runActions)
     if (c == gv_btnSel[0]) { ccSelectTile(1); }
     else if (c == gv_btnSel[1]) { ccSelectTile(2); }
     else if (c == gv_btnSel[2]) { ccSelectTile(3); }
+    else if (c == gv_btnSel[3]) { ccSelectTile(4); }
     else if (c == gv_btnSelDiff[0]) { ccSelectDiff(1); }
     else if (c == gv_btnSelDiff[1]) { ccSelectDiff(2); }
     else if (c == gv_btnSelDiff[2]) { ccSelectDiff(3); }
@@ -2327,10 +2421,29 @@ def _kit_init_block() -> str:
         lines.append('    gv_kitStart[%d] = %d;' % (cid - 1, info["resource_start"]))
         lines.append('    gv_kitMax[%d] = %d;' % (cid - 1, info["resource_max"]))
         lines.append('    gv_kitRegen[%d] = %d;' % (cid - 1, info["resource_regen"]))
+        lines.append('    gv_cmdName[%d] = %s;' % (cid - 1, _gq(info["name"])))
+        lines.append('    gv_resName[%d] = %s;' % (cid - 1, _gq(info["resource"])))
+        lines.append('    gv_casterName[%d] = %s;' % (cid - 1, _gq("AgentCoopCaster" + info["name"])))
+        lines.append('    gv_cmdBlurb[%d] = %s;' % (cid - 1, _gq(info.get("blurb", ""))))
+        lines.append('    gv_cmdPortrait[%d] = %s;' % (cid - 1, _gq(info.get("portrait", ""))))
+        lines.append('    gv_cmdUnits[%d] = %s;' % (cid - 1, _gq("Units: " + " / ".join(info["units"]))))
+        unit_list = list(info["units"])
+        for tier in range(3):
+            unit = unit_list[min(tier, len(unit_list) - 1)]
+            lines.append('    gv_unitT%d[%d] = %s;' % (tier, cid - 1, _gq(unit)))
     return "\n".join(lines)
 
 
 def generate_script(plan: dict) -> str:
+    custom = (plan.get("gameplay") or {}).get("custom_commander")
+    if custom:
+        spec = normalize_custom_commander(custom)
+        with _with_custom_commander(spec):
+            return _generate_script(plan)
+    return _generate_script(plan)
+
+
+def _generate_script(plan: dict) -> str:
     gameplay = plan["gameplay"]
     values = {
         "@@BANK@@": str(plan.get("script", {}).get("bank") or BANK),
@@ -2343,6 +2456,9 @@ def generate_script(plan: dict) -> str:
         "@@BOSS_SECONDS@@": "%.3f" % float(gameplay.get("boss_seconds", 45)),
         "@@TRAIN_SECONDS@@": "%.3f" % float(gameplay.get("train_seconds", 15)),
         "@@DEFAULT_COMMANDER@@": str(gameplay.get("commander", 1)),
+        "@@SEL_COUNT@@": str(len(COMMANDERS)),
+        "@@SEL_X_START@@": str(-360 if len(COMMANDERS) > 3 else -340),
+        "@@SEL_X_STEP@@": str(240 if len(COMMANDERS) > 3 else 340),
         "@@DEFAULT_DIFFICULTY@@": str(gameplay.get("difficulty", 2)),
         "@@PROG_ENABLED@@": str(
             1 if gameplay.get("progression", {}).get("enabled") else 0),

@@ -335,6 +335,7 @@ def plan_from_brief(brief: str, *, name: str | None = None, template: str | None
                     atmosphere_preset: str | None = None,
                     gamedata: dict | None = None,
                     custom_unit: dict | None = None,
+                    custom_commander: dict | None = None,
                     mode: str | None = None) -> dict:
     brief = " ".join(str(brief).split())
     if not brief:
@@ -357,7 +358,8 @@ def plan_from_brief(brief: str, *, name: str | None = None, template: str | None
     is_single = mode == "single_unit"
     is_custom = mode == "custom_unit"
     if mode == "coop_commander":
-        plan = coop_commander_editor.plan_from_brief(brief)
+        plan = coop_commander_editor.plan_from_brief(
+            brief, custom_commander=custom_commander)
         if template:
             plan["template"] = template
         validate_plan(plan)
@@ -934,8 +936,10 @@ def validate_plan(plan: dict) -> None:
         if plan.get("script", {}).get("generator") != "custom_unit":
             raise ValueError("custom_unit.script.generator 必须是 custom_unit")
     if plan.get("mode") == "coop_commander":
-        if int(gameplay.get("commander", 0)) not in (1, 2, 3):
-            raise ValueError("coop_commander.gameplay.commander 必须是 1..3")
+        commander_id = int(gameplay.get("commander", 0))
+        if commander_id not in (1, 2, 3, 4) or (
+                commander_id == 4 and not gameplay.get("custom_commander")):
+            raise ValueError("coop_commander.gameplay.commander 必须是 1..3，或带 custom_commander 的 4")
         if int(gameplay.get("difficulty", 0)) not in (1, 2, 3):
             raise ValueError("coop_commander.gameplay.difficulty 必须是 1..3")
         if plan.get("script", {}).get("generator") != "coop_commander":

@@ -3852,3 +3852,18 @@ v1.23.0 已补神器能量三技能）。
   两轮进图+Bank `passed=true`（controls=5/buttons=2/labels=2/boardRows=3/textTags=2）。
 - 证据：`build/visual_editor/ui_probe_test.SC2Map`、`ui_probe_gsc.json`、`ui_probe_verify.json`、`cn_v7_ui_designer.png`。
 - 新增 3 个测试；全量回归 **194/194**；版本 **1.60.0**。
+
+### v1.61.0（2026-12-28）：原创合作任务指挥官 Vesper
+
+- `coop_commander_editor` 泛化：脚本用 `gv_cmdName/gv_resName/gv_casterName/
+  gv_cmdBlurb/gv_cmdPortrait/gv_cmdUnits/gv_unitT0..2` 数组，支持第 4 名自定义指挥官；
+  选择界面 4 tile；`custom_commander` 默认 `runtime` 模板（避免 base5 大 AbilData
+  `e_fileCorrupt`）。
+- `vibe_editor.plan_from_brief(..., custom_commander=...)`；MCP `sc2_vibe_plan`/
+  `sc2_vibe_run` 增加 `custom_commander`。
+- 原创指挥官：Vesper — 星海余烬（Aether；Aether Lance / Wraith Cadre / Starfall /
+  Aegis Bastion；Zealot→Stalker→Immortal；等级 15、三精通各 3、威望 1）。
+- 实测 `build/visual_editor/coop_vesper_rt.SC2Map`：编译 0 错误；两轮进图+Bank
+  `passed=true`（commander=4、kitSlots=4、trains 2/2、calldowns=4、level 15、
+  perksApplied=10、masteryPoints=9、masteryUpgradeActual=6、prestigeActive=1）。
+- 新增 `test_coop_custom_commander_plan_and_script`；全量 195/195；版本 1.61.0。

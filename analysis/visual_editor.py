@@ -730,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/style.css":
                 return self._serve_file(WEB_ROOT / "style.css", "text/css; charset=utf-8")
             if path == "/api/health":
-                return _json_response(self, {"ok": True, "version": "1.60.0"})
+                return _json_response(self, {"ok": True, "version": "1.61.0"})
             if path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()

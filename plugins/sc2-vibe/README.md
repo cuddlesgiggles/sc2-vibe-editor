@@ -588,3 +588,11 @@ skills/sc2-vibe-editor/SKILL.md
   Galaxy 编译预检按钮。
 - 实测 UI 探针 `passed=true`（controls=5/buttons=2/labels=2/boardRows=3/textTags=2）。
 - 全量回归 **194/194**。
+
+## v1.61.0（2026-12-28）
+
+- **原创合作指挥官**：`custom_commander` spec（name/resource/units/4 abilities/
+  portrait/color/blurb）生成第 4 名指挥官；MCP `sc2_vibe_plan`/`sc2_vibe_run` 可传。
+- 实测 Vesper — 星海余烬：两轮进图+Bank `passed=true`，commander=4、4 槽位、
+  2/2 火车、level 15、perks 10、mastery 9、prestige 1。
+- 全量回归 195/195。

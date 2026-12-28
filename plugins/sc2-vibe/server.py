@@ -22,7 +22,7 @@ for path in (PROJ / "analysis", PROJ / "analysis" / "gui"):
 
 import vibe_editor  # noqa: E402
 
-SERVER_INFO = {"name": "sc2-vibe", "version": "1.60.0"}
+SERVER_INFO = {"name": "sc2-vibe", "version": "1.61.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS = [
@@ -53,6 +53,8 @@ TOOLS = [
                 "atmosphere": {"type": "string"},
                 "gamedata": {"type": "object",
                              "description": "可选 plan.gamedata，含 operations（UnitData/AbilData/EffectData/ActorData/ButtonData/GameData.xml）"},
+                "custom_commander": {"type": "object",
+                             "description": "可选原创合作指挥官 spec：name/resource/units(3)/abilities(4, damage|spawn)/portrait/color/blurb；与 coop_commander 配合生成第 4 名指挥官"},
                 "custom_unit": {"type": "object",
                              "description": "可选自定义单位 spec：id/parent/model/life/speed/attach_model/mount_mode/sound + 可选资产 model_path/portrait/icon/scale（Assets\\Models\\*.m3 / Assets\\Portraits\\*.m3 / Assets\\Textures\\*.dds，生成 CModel/PortraitModel/UnitIcon/ScaleMin-Max）+ skills（1–4 个，每项 type=damage|aoe|summon|heal|slow|stun|shield|haste|lifesteal|dot，含 name/damage/radius/summon_unit/spawn_count/heal/shield/multiplier/duration/range/cooldown/sound/visual=none|missile）+ 可选 upgrade（id/name/damage_bonus/cooldown_delta/life_bonus/armor_bonus/at_seconds：伤害加成、冷却秒数扣减、生命上限、护甲等级）；不传 spec 时从 brief 自动设计（多技能意图按出现顺序最多 4 个，挂载/背着 X 自动选模型）"},
             },
@@ -142,6 +144,7 @@ TOOLS = [
                 "atmosphere": {"type": "string"},
                 "gamedata": {"type": "object"},
                 "custom_unit": {"type": "object"},
+                "custom_commander": {"type": "object"},
                 "force": {"type": "boolean", "default": False},
                 "dry_run": {"type": "boolean", "default": False},
                 "backup": {"type": "boolean", "default": True},
@@ -166,7 +169,8 @@ def call_tool(name: str, arguments: dict) -> dict:
             income=arguments.get("income"),
             atmosphere_preset=arguments.get("atmosphere"),
             gamedata=arguments.get("gamedata"),
-            custom_unit=arguments.get("custom_unit"))
+            custom_unit=arguments.get("custom_unit"),
+            custom_commander=arguments.get("custom_commander"))
     if name == "sc2_vibe_apply":
         return vibe_editor.apply_plan(
             arguments["plan"], arguments["out"],
@@ -188,7 +192,8 @@ def call_tool(name: str, arguments: dict) -> dict:
             rounds=arguments.get("rounds"),
             income=arguments.get("income"), atmosphere_preset=arguments.get("atmosphere"),
             gamedata=arguments.get("gamedata"),
-            custom_unit=arguments.get("custom_unit"))
+            custom_unit=arguments.get("custom_unit"),
+            custom_commander=arguments.get("custom_commander"))
         result = vibe_editor.apply_plan(
             plan, arguments["out"],
             force=bool(arguments.get("force", False)),

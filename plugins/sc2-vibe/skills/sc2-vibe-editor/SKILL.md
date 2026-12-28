@@ -542,6 +542,12 @@ artifactLast, leaderboardRows, leaderboardTop, textTags, surrendered, status, ti
 - Bank 跨局持久化是唯一可靠通道；`BankLoad` → `BankValueSetFromInt` → `BankSave`。
 - 周期触发：`TriggerCreate("vdTick")` + `TriggerAddEventTimePeriodic(..., 1.0, c_timeGame)`。
 
+- **原创指挥官（v1.61）**：`vibe_editor.plan_from_brief(..., custom_commander=spec)`（MCP
+  `sc2_vibe_plan` 也支持）可生成第 4 名指挥官：name/resource/units(3)/abilities(4，
+  damage|spawn)/portrait/color/blurb；脚本已数组化支持 4 名，选择界面 4 tile，
+  CUnit/Abil/Effect/Button/UserData 同步生成；默认 `runtime` 模板。实测 Vesper — 星海余烬
+  两轮进图+Bank `passed=true`（`references/coop-commander-vesper.md`）。
+
 ### 4.9 触发器图节点增删（trigger-plan，v1.54.0）
 
 - 入口：`python analysis/editor_agent.py trigger-plan <图> <plan.json> <输出>
