@@ -661,7 +661,11 @@ artifactLast, leaderboardRows, leaderboardTop, textTags, surrendered, status, ti
   Assets 列表+Catalog/Preload 引用分析、本地文件/base64 导入、图片(DDS/PNG)预览、
   音频播放、重命名/删除、生成提示音 WAV（`/api/asset*`）。证据
   `build/visual_editor/data_ui_result.json` / `data_panel_catalog.png` / `data_panel_assets.png`。
-  边界：暂不支持从零新建 Catalog 文件（需先有该 Catalog 或走 CLI/生成器）。
+- **Data/Assets 收尾（v1.67）**：`add_catalog` 从零新建 11 种标准 Catalog 并自动维护
+  `GameData.xml` Includes；资产导入/生成可选 `addPreload=true` 登记 `Preload.xml`
+  `<Asset path Type=Texture|Sound|Model>`，详情可 `preload_add/preload_remove`；
+  字段编辑支持 `AssetArray File` 等自定义属性；DDS 合成图真实解码预览、M3 降级提示回归。
+  证据 `build/visual_editor/p1_ui_result.json` / `p1_data_assets_ui.png`。
 - 边界：2D 俯视，不是 3D 模型视口；没有原生编辑器保存校验。端到端生成+验证证据
   `build/visual_editor/ai_mod_api.SC2Map` / `cn_v5_ai.png`；v1.62 逻辑图/原生截图
   `cn_v9_logic_graph.png` / `cn_v9_native_editor.png`。

@@ -23,7 +23,7 @@ for path in (PROJ / "analysis", PROJ / "analysis" / "gui"):
 
 import vibe_editor  # noqa: E402
 
-SERVER_INFO = {"name": "sc2-vibe", "version": "1.66.0"}
+SERVER_INFO = {"name": "sc2-vibe", "version": "1.67.0"}
 PROTOCOL_VERSION = "2024-11-05"
 EDITOR_URL = os.environ.get("SC2_VIBE_EDITOR_URL", "http://127.0.0.1:8765").rstrip("/")
 
@@ -318,10 +318,14 @@ def call_tool(name: str, arguments: dict) -> dict:
             },
             "data_assets_panel": {
                 "tool": "analysis/data_editor.py + visual_editor 数据/资产对话框",
-                "catalog": "浏览/字段编辑/加删字段/克隆删除新建记录/替换整份 Catalog XML",
-                "assets": "导入(文件/base64)/图片预览(DDS/PNG)/音频播放/引用分析/"
-                          "重命名(可同步更新 Catalog/Preload 引用)/删除(被引用需 force)/生成提示音 WAV",
+                "catalog": "浏览/字段编辑(含 AssetArray File 等自定义属性)/加删字段/"
+                           "克隆删除新建记录/替换整份 Catalog XML/新建标准 Catalog"
+                           "(自动维护 GameData.xml Includes)",
+                "assets": "导入(文件/base64)/图片预览(DDS 真实解码/PNG)/音频播放/引用分析/"
+                          "重命名(可同步更新 Catalog/Preload 引用)/删除(被引用需 force)/"
+                          "生成提示音 WAV/Preload.xml 自动登记与加入移出",
                 "two_load_verified": "build/visual_editor/p0_two_load_verify_result.json",
+                "regression": "build/visual_editor/p1_ui_result.json (DDS/M3/Catalog/Preload)",
                 "api": ["/api/data", "/api/data/record", "/api/data/raw",
                         "/api/data/edit", "/api/assets", "/api/asset/raw",
                         "/api/asset/preview", "/api/asset/action"],

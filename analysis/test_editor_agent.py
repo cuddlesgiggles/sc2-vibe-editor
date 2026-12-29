@@ -2704,6 +2704,124 @@ class VisualEditorTests(unittest.TestCase):
         finally:
             shutil.rmtree(session.workdir, ignore_errors=True)
 
+    def test_add_catalog_preload_and_dds_m3_assets(self):
+        import base64
+        import struct
+        import data_editor
+        import visual_editor
+        from io import BytesIO
+        from PIL import Image
+
+        def make_dds(width=4, height=4, color=(30, 120, 220, 255)):
+            header = bytearray(b"DDS ")
+            header += struct.pack("<I", 124)
+            header += struct.pack("<I", 0x00081007)
+            header += struct.pack("<II", height, width)
+            header += struct.pack("<I", width * 4)
+            header += struct.pack("<I", 0) + struct.pack("<I", 0)
+            header += b"\x00" * 44
+            header += struct.pack("<I", 32) + struct.pack("<I", 0x41)
+            header += b"\x00" * 4 + struct.pack("<I", 32)
+            header += struct.pack("<IIII", 0x00FF0000, 0x0000FF00,
+                                  0x000000FF, 0xFF000000)
+            header += struct.pack("<I", 0x1000) + b"\x00" * 16
+            blue, green, red, alpha = color[2], color[1], color[0], color[3]
+            pixels = bytes([blue, green, red, alpha]) * (width * height)
+            return bytes(header) + pixels
+
+        sound_member = r"Base.SC2Data\GameData\SoundData.xml"
+        dds_name = r"Assets\Textures\agent_icon.dds"
+        m3_name = r"Assets\Models\agent_model.m3"
+        wav_name = r"Assets\Sounds\agent_tone.wav"
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            panel = session.data_info()
+            self.assertIn("SoundData.xml", panel["availableCatalogs"])
+            info = session.data_edit({
+                "action": "add_catalog", "fileName": "SoundData.xml"})
+            self.assertIn("新建 Catalog 文件 SoundData.xml",
+                          info["history"]["entries"][-1]["label"])
+            panel = session.data_info()
+            self.assertIn("SoundData.xml", [item["filename"]
+                                            for item in panel["catalogs"]])
+            self.assertNotIn("SoundData.xml", panel["availableCatalogs"])
+            with AgentMapEditor(session.current) as editor:
+                includes = ET.fromstring(
+                    editor.read(r"Base.SC2Data\GameData.xml"))
+                paths = [item.get("path") for item in includes]
+                self.assertIn("GameData/SoundData.xml", paths)
+                self.assertIn("GameData/UnitData.xml", paths)
+                self.assertIn(sound_member, editor.members)
+            session.data_edit({
+                "action": "add_record", "member": sound_member,
+                "recordTag": "CSound", "id": "AgentTone"})
+            dds_bytes = make_dds()
+            info = session.asset_action({
+                "action": "import", "name": dds_name,
+                "data_base64": base64.b64encode(dds_bytes).decode("ascii"),
+                "addPreload": True})
+            self.assertIn("（加入 Preload）",
+                          info["history"]["entries"][-1]["label"])
+            icon = next(item for item in session.assets_info()["assets"]
+                        if item["name"] == dds_name)
+            self.assertEqual("image", icon["kind"])
+            self.assertTrue(icon["preloaded"])
+            self.assertIn("Preload.xml", [ref["member"] for ref in icon["refs"]])
+            preview = session.asset_preview(dds_name)
+            self.assertEqual(b"\x89PNG", preview[:4])
+            self.assertEqual((4, 4), Image.open(BytesIO(preview)).size)
+            m3_bytes = b"MD34" + b"\x00" * 64
+            session.asset_action({
+                "action": "import", "name": m3_name,
+                "data_base64": base64.b64encode(m3_bytes).decode("ascii"),
+                "addPreload": True})
+            model = next(item for item in session.assets_info()["assets"]
+                         if item["name"] == m3_name)
+            self.assertEqual("model", model["kind"])
+            self.assertTrue(model["preloaded"])
+            self.assertEqual(m3_bytes, session.asset_raw(m3_name)[1])
+            with self.assertRaisesRegex(data_editor.DataEditorError, "不是图片"):
+                session.asset_preview(m3_name)
+            info = session.asset_action({
+                "action": "generate_wav", "name": wav_name,
+                "addPreload": True})
+            self.assertIn("（加入 Preload）",
+                          info["history"]["entries"][-1]["label"])
+            session.data_edit({
+                "action": "add_field", "member": sound_member,
+                "tag": "CSound", "id": "AgentTone",
+                "fieldTag": "AssetArray", "attr": "File", "value": wav_name})
+            wav = next(item for item in session.assets_info()["assets"]
+                       if item["name"] == wav_name)
+            self.assertEqual(2, wav["refCount"])
+            self.assertTrue(wav["preloaded"])
+            session.asset_action({"action": "preload_remove", "name": dds_name})
+            icon = next(item for item in session.assets_info()["assets"]
+                        if item["name"] == dds_name)
+            self.assertFalse(icon["preloaded"])
+            session.asset_action({"action": "preload_add", "name": dds_name})
+            icon = next(item for item in session.assets_info()["assets"]
+                        if item["name"] == dds_name)
+            self.assertTrue(icon["preloaded"])
+            new_wav = r"Assets\Sounds\agent_tone2.wav"
+            renamed = session.asset_action({
+                "action": "rename", "name": wav_name, "newName": new_wav})
+            self.assertIn("同步引用 2 处",
+                          renamed["history"]["entries"][-1]["label"])
+            detail = session.data_record({
+                "member": sound_member, "tag": "CSound", "id": "AgentTone"})
+            asset_array = next(field for field in detail["fields"]
+                               if field["tag"] == "AssetArray")
+            self.assertEqual(new_wav, asset_array["value"])
+            moved = next(item for item in session.assets_info()["assets"]
+                         if item["name"] == new_wav)
+            self.assertTrue(moved["preloaded"])
+            self.assertEqual(2, moved["refCount"])
+            with AgentMapEditor(session.current) as editor:
+                self.assertEqual("ok", editor.validate(session.current)["preload"])
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
     def test_ui_designer_spec_preview_and_build(self):
         import ui_designer
         import visual_editor

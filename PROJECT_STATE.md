@@ -3920,3 +3920,16 @@ v1.23.0 已补神器能量三技能）。
 - 证据：`build/visual_editor/p0_trigger_ui_result.json`、`p0_assets_ui_result.json`、
   `p0_verify_prepare.json`、`p0_two_load_verify_result.json`、
   `p0_two_load_verify_screen.png`；全量回归 206/206；版本 1.66.0。
+
+### v1.67.0（2026-12-29）：新建 Catalog + Preload 自动登记 + DDS/M3 回归
+
+- `data_editor.apply_catalog_edit` 新增 `add_catalog`：11 种标准 Catalog 模板，
+  自动创建/维护 `Base.SC2Data\GameData.xml` Includes；面板新增新建 Catalog 控件。
+- 资产导入/生成 WAV 支持 `addPreload=true` 自动登记 `Preload.xml`
+  `<Asset path Type=Texture|Sound|Model>`；资产详情支持 `preload_add/preload_remove`；
+  列表显示 `Preload`；引用分析与重命名同步覆盖 Preload.xml。
+- 字段编辑支持 `AssetArray File` 等自定义属性（详情/保存/删除）。
+- 回归：合成真实可解码 DDS 预览（4×4）、合成 M3 模型降级提示与原始字节读取、
+  `SoundData.xml` + `CSound:AgentTone` + WAV 引用 + `Preload.xml` 校验 ok。
+- 证据：`build/visual_editor/p1_ui_result.json`、`p1_data_assets_ui.png`；
+  全量回归 207/207；版本 1.67.0。

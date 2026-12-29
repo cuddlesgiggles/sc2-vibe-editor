@@ -33,7 +33,7 @@
     triggerGraphQuery: "",
     triggerModeSession: "",
     data: {
-      catalogs: [], records: [], assets: [], filteredRecords: [],
+      catalogs: [], records: [], assets: [], filteredRecords: [], availableCatalogs: [],
       selectedCatalog: "", selectedRecord: null, detail: null,
       recordQuery: "", selectedAsset: null, pendingFile: null, tab: "catalog",
     },
@@ -1721,6 +1721,8 @@
       const data = await api("/api/data", undefined, "GET");
       state.data.catalogs = data.catalogs || [];
       state.data.records = data.records || [];
+      state.data.availableCatalogs = data.availableCatalogs || [];
+      renderNewCatalogOptions();
       const filter = $("#dataCatalogFilter");
       const current = state.data.selectedCatalog || "";
       filter.innerHTML = `<option value="">全部 Catalog (${state.data.records.length})</option>` +
@@ -1741,6 +1743,29 @@
       }
       updateDataStats();
     } catch (e) { toast(e.message, true); }
+  }
+
+  function renderNewCatalogOptions() {
+    const select = $("#dataNewCatalog");
+    const button = $("#dataAddCatalogBtn");
+    if (!select) return;
+    const items = state.data.availableCatalogs || [];
+    select.innerHTML = items.length
+      ? items.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")
+      : '<option value="">（标准 Catalog 均已存在）</option>';
+    if (button) button.disabled = !items.length;
+  }
+
+  async function addDataCatalog() {
+    const fileName = $("#dataNewCatalog").value;
+    if (!fileName) { toast("没有可新建的标准 Catalog", true); return; }
+    const info = await dataEdit({ action: "add_catalog", fileName });
+    if (!info) return;
+    state.data.selectedCatalog = "Base.SC2Data\\GameData\\" + fileName;
+    state.data.selectedRecord = null;
+    state.data.detail = null;
+    await refreshData();
+    toast(`已新建 Catalog 文件 ${fileName}`);
   }
 
   function renderDataRecordList() {
@@ -1967,7 +1992,7 @@
       const kb = (item.size / 1024).toFixed(1);
       return `<button data-asset="${escapeHtml(item.name)}" class="${selected ? "selected" : ""}">
         <span title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
-        <span class="tag">${escapeHtml(item.kind)} · ${kb}KB${item.refCount ? " · 引用" + item.refCount : ""}</span>
+        <span class="tag">${escapeHtml(item.kind)} · ${kb}KB${item.refCount ? " · 引用" + item.refCount : ""}${item.preloaded ? " · Preload" : ""}</span>
       </button>`;
     }).join("");
     $$("#assetList [data-asset]").forEach((btn) => {
@@ -1986,11 +2011,13 @@
     const header = $("#assetHeader");
     const preview = $("#assetPreview");
     const refs = $("#assetRefs");
+    const preloadBtn = $("#assetPreloadBtn");
     if (!asset) {
       header.textContent = "选择左侧资产预览。";
       preview.innerHTML = "";
       refs.textContent = "";
       $("#assetRenameInput").value = "";
+      if (preloadBtn) preloadBtn.textContent = "加入 Preload.xml";
       return;
     }
     header.innerHTML = `<div><strong>${escapeHtml(asset.name)}</strong></div>
@@ -2013,6 +2040,22 @@
       refs.textContent = "未被本地 Catalog / Preload 引用（可能是外部依赖或尚未接线）。";
     }
     $("#assetRenameInput").value = asset.name;
+    if (preloadBtn) {
+      preloadBtn.textContent = asset.preloaded ? "移出 Preload.xml" : "加入 Preload.xml";
+      preloadBtn.onclick = toggleAssetPreload;
+    }
+  }
+
+  async function toggleAssetPreload() {
+    const asset = (state.data.assets || []).find((item) => item.name === state.data.selectedAsset);
+    if (!asset) { toast("请先选择资产", true); return; }
+    const action = asset.preloaded ? "preload_remove" : "preload_add";
+    const info = await assetAction({ action, name: asset.name });
+    if (!info) return;
+    const wasPreloaded = asset.preloaded;
+    await refreshAssets();
+    selectAsset(asset.name);
+    toast(wasPreloaded ? "已移出 Preload.xml" : "已加入 Preload.xml");
   }
 
   async function assetAction(payload) {
@@ -2054,8 +2097,9 @@
       toast("请先选择本地文件", true); return;
     }
     const overwrite = $("#assetOverwrite").checked;
+    const addPreload = $("#assetAddPreload") ? $("#assetAddPreload").checked : true;
     const info = await assetAction({ action: "import", name,
-      data_base64: state.data.pendingFile.base64, overwrite });
+      data_base64: state.data.pendingFile.base64, overwrite, addPreload });
     if (!info) return;
     state.data.selectedAsset = name;
     await refreshAssets();
@@ -2067,7 +2111,8 @@
   async function generateAssetWav() {
     let name = $("#assetImportName").value.trim().replace(/\//g, "\\");
     if (!/\.wav$/i.test(name)) name = "Assets\\Sounds\\beep.wav";
-    const info = await assetAction({ action: "generate_wav", name, overwrite: true });
+    const addPreload = $("#assetAddPreload") ? $("#assetAddPreload").checked : true;
+    const info = await assetAction({ action: "generate_wav", name, overwrite: true, addPreload });
     if (!info) return;
     state.data.selectedAsset = name;
     await refreshAssets();
@@ -2231,6 +2276,7 @@
       state.data.recordQuery = $("#dataRecordSearch").value;
       renderDataRecordList();
     };
+    $("#dataAddCatalogBtn").onclick = addDataCatalog;
     $("#dataAddRecordBtn").onclick = addDataRecord;
     $("#dataAddFieldBtn").onclick = addDataField;
     $("#dataRawLoadBtn").onclick = loadDataRaw;

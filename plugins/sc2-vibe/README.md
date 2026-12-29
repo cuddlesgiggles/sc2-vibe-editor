@@ -648,3 +648,12 @@ skills/sc2-vibe-editor/SKILL.md
   `verify --bank VibeCoopCommander` → `passed=True/two_loads=True`。
 - 证据：`build/visual_editor/p0_trigger_ui_result.json`、`p0_assets_ui_result.json`、
   `p0_two_load_verify_result.json`、`p0_two_load_verify_screen.png`。
+
+## v1.67.0（2026-12-29）
+
+- **新建 Catalog 文件**：11 种标准 Catalog 模板，自动维护 `GameData.xml` Includes。
+- **Preload 自动登记**：导入/生成资产可选自动加入 `Preload.xml`（Asset path/Type），
+  详情页可加入/移出；引用分析与重命名同步覆盖 Preload。
+- **自定义属性字段编辑**：支持 `AssetArray File` 等非 value 属性读写。
+- **DDS/M3 回归**：合成 DDS 真实解码预览；合成 M3 降级提示与原始字节读取。
+- 证据：`build/visual_editor/p1_ui_result.json`、`p1_data_assets_ui.png`。

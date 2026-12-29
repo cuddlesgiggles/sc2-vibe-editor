@@ -1028,3 +1028,19 @@ python -m analysis.atmosphere apply <map> <out> --preset char-detail \
   `p0_assets_ui_result.json`、`p0_custom_mapscript_ui.png`、
   `p0_verify_prepare.json`、`p0_two_load_verify_result.json`、
   `p0_two_load_verify_screen.png`；新增 1 项自定义 MapScript 单测；版本 **1.66.0**。
+
+**Data/Assets 收尾：新建 Catalog + Preload 自动登记 + DDS/M3 回归（v1.67.0，2026-12-29）**：
+
+- `apply_catalog_edit` 新增 `add_catalog`：按 11 种标准 Catalog 模板从零新建文件，
+  同时维护 `Base.SC2Data\GameData.xml` Includes（缺失时自动创建并纳入既有 Catalog）；
+  面板新增「新建 Catalog」下拉与按钮。
+- 资产导入/生成 WAV 可带 `addPreload=true` 自动写入 `Preload.xml`
+  `<Asset path="..." Type="Texture|Sound|Model"/>`；资产详情新增「加入/移出 Preload.xml」
+  切换（`preload_add`/`preload_remove`），资产列表标记 `Preload`，引用分析区分
+  Catalog/Preload 引用；重命名同步更新引用也覆盖 Preload.xml。
+- 字段编辑支持非 `value` 自定义属性（如 `AssetArray File="..."`），详情/保存均可读写。
+- 回归：合成真实可解码 4×4 DDS 导入后预览（Pillow 转 PNG）`naturalWidth=4`；
+  合成 M3 导入为 `model`、正确提示不支持网页预览且原始字节可读；新建
+  `SoundData.xml` + `CSound:AgentTone` + 引用 WAV，`Preload.xml` 校验 `ok`。
+- 证据：`build/visual_editor/p1_ui_result.json`、`p1_data_assets_ui.png`、
+  `full_tests_207.out`；新增 1 项单测；版本 **1.67.0**。

@@ -987,6 +987,8 @@ class VisualEditorSession:
                     result = data_editor.rename_asset(editor, payload, next_path)
                 elif action == "generate_wav":
                     result = data_editor.generate_wav(editor, payload, next_path)
+                elif action in ("preload_add", "preload_remove"):
+                    result = data_editor.set_asset_preload(editor, payload, next_path)
                 else:
                     raise VisualEditorError(f"未知资产操作: {action}")
             self._commit(next_path, result["label"])
@@ -1284,7 +1286,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/style.css":
                 return self._serve_file(WEB_ROOT / "style.css", "text/css; charset=utf-8")
             if path == "/api/health":
-                return _json_response(self, {"ok": True, "version": "1.66.0"})
+                return _json_response(self, {"ok": True, "version": "1.67.0"})
             if path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()

@@ -213,6 +213,9 @@ pre.log {
 .data-tabs .muted { margin-left: auto; font-size: 11px; }
 .data-layout { display: grid; grid-template-columns: 360px 1fr; gap: 12px; max-height: 66vh; overflow: hidden; }
 .data-left, .data-right { min-height: 0; overflow: auto; padding-right: 4px; }
+.data-new-catalog { display: flex; gap: 6px; margin-bottom: 6px; }
+.data-new-catalog select { flex: 1; font-size: 12px; min-width: 0; }
+.data-new-catalog button { flex-shrink: 0; white-space: nowrap; padding: 4px 8px; font-size: 12px; }
 .data-record-list { max-height: 30vh; }
 .data-record-list button { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .data-record-list button.selected { border-color: var(--accent); color: var(--accent-text); }

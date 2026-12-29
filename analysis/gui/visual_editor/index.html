@@ -460,6 +460,10 @@
       <div class="data-layout">
         <div class="data-left">
           <select id="dataCatalogFilter" title="按 Catalog 文件筛选"></select>
+          <div class="data-new-catalog">
+            <select id="dataNewCatalog" title="选择要新建的标准 Catalog 文件"></select>
+            <button id="dataAddCatalogBtn" class="accent">新建 Catalog</button>
+          </div>
           <input id="dataRecordSearch" class="panel-input" placeholder="搜索 ID / Tag / Parent…">
           <div id="dataRecordList" class="list data-record-list"></div>
           <div class="lib-form">
@@ -504,6 +508,7 @@
               <label>本地文件 <input id="assetFile" type="file"></label>
             </div>
             <label class="row"><input id="assetOverwrite" type="checkbox"> 覆盖已存在资产</label>
+            <label class="row"><input id="assetAddPreload" type="checkbox" checked> 导入/生成后加入 Preload.xml</label>
             <div class="actions">
               <button id="assetImportBtn" class="accent">导入/覆盖</button>
               <button id="assetWavBtn">生成提示音 WAV</button>
@@ -520,6 +525,7 @@
             <label class="field">重命名为 <input id="assetRenameInput"></label>
             <label class="row"><input id="assetUpdateRefs" type="checkbox" checked> 重命名时同步更新 Catalog/Preload 引用</label>
             <div class="actions">
+              <button id="assetPreloadBtn">加入 Preload.xml</button>
               <button id="assetRenameBtn">重命名</button>
               <button id="assetDeleteBtn">删除资产</button>
             </div>

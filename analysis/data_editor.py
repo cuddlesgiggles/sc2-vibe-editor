@@ -11,6 +11,14 @@ from io import BytesIO
 from pathlib import Path
 
 CATALOG_PREFIX = "Base.SC2Data\\GameData\\"
+GAMEDATA_INCLUDES_MEMBER = "Base.SC2Data\\GameData.xml"
+PRELOAD_MEMBER = "Preload.xml"
+CATALOG_TEMPLATES = (
+    "UnitData.xml", "AbilData.xml", "EffectData.xml", "BehaviorData.xml",
+    "ActorData.xml", "ButtonData.xml", "UpgradeData.xml", "SoundData.xml",
+    "ModelData.xml", "UserData.xml", "WeaponData.xml",
+)
+PRELOAD_TYPES = {"image": "Texture", "audio": "Sound", "model": "Model"}
 ASSET_PREFIX = "Assets\\"
 ASSET_DIRS = ("Models", "Portraits", "Textures", "Sounds")
 IMAGE_EXTS = ("dds", "png", "jpg", "jpeg", "webp", "bmp")
@@ -175,6 +183,10 @@ def describe_record(editor, member: str, tag: str, record_id: str) -> dict:
                 elif text.strip():
                     value_attr = "#text"
                     value = text
+                elif attrs:
+                    value_attr = next((key for key in attrs if key != "index"),
+                                      next(iter(attrs)))
+                    value = attrs.get(value_attr, "")
                 else:
                     value = ""
                 fields.append({
@@ -229,10 +241,13 @@ def build_data_panel(editor) -> dict:
             "filename": member.rsplit("\\", 1)[-1],
             "count": count,
         })
+    existing_names = {item["filename"].lower() for item in catalogs}
+    available = [name for name in CATALOG_TEMPLATES if name.lower() not in existing_names]
     return {
         "catalogs": catalogs,
         "records": records,
         "errors": errors,
+        "availableCatalogs": available,
         "stats": {"members": len(catalogs), "records": len(records)},
     }
 
@@ -257,6 +272,53 @@ def _write_catalog(editor, member: str, root: ET.Element, out_path) -> None:
 def apply_catalog_edit(editor, payload: dict, out_path) -> str:
     action = str(payload.get("action") or "")
     member = normalize_member(payload.get("member") or "")
+    if action == "add_catalog":
+        filename = str(payload.get("fileName") or payload.get("filename") or "").strip()
+        if filename not in CATALOG_TEMPLATES:
+            raise DataEditorError(
+                "Catalog 文件名必须是标准 Catalog 之一: " + ", ".join(CATALOG_TEMPLATES))
+        member = CATALOG_PREFIX + filename
+        if any(item.lower() == member.lower() for item in editor.members):
+            raise DataEditorError(f"Catalog 已存在: {filename}")
+        includes_member = next((item for item in editor.members
+                                if item.lower() == GAMEDATA_INCLUDES_MEMBER.lower()), None)
+        if includes_member is not None:
+            try:
+                includes_root = ET.fromstring(editor.read(includes_member))
+            except ET.ParseError as exc:
+                raise DataEditorError(f"GameData.xml XML 解析失败: {exc}")
+            if includes_root.tag != "Includes":
+                raise DataEditorError("GameData.xml 根元素不是 Includes")
+            includes_op = "replace"
+        else:
+            includes_root = ET.Element("Includes")
+            includes_member = GAMEDATA_INCLUDES_MEMBER
+            includes_op = "add"
+            for name in CATALOG_TEMPLATES:
+                if name == filename:
+                    continue
+                candidate = CATALOG_PREFIX + name
+                if not any(item.lower() == candidate.lower() for item in editor.members):
+                    continue
+                path_value = f"GameData/{name}"
+                if not any((item.get("path") or "").replace("\\", "/") == path_value
+                           for item in includes_root):
+                    ET.SubElement(includes_root, "Catalog", {"path": path_value})
+        target_path = f"GameData/{filename}"
+        if not any((item.get("path") or "").replace("\\", "/") == target_path
+                   for item in includes_root):
+            ET.SubElement(includes_root, "Catalog", {"path": target_path})
+        catalog_xml = ('<?xml version="1.0" encoding="utf-8"?>\n'
+                       '<Catalog>\n</Catalog>\n')
+        includes_xml = ET.tostring(
+            includes_root, encoding="utf-8", xml_declaration=True) + b"\n"
+        operations = [
+            {"op": "add", "member": member, "text": catalog_xml},
+            {"op": includes_op, "member": includes_member,
+             "text": includes_xml.decode("utf-8")},
+        ]
+        editor.apply_plan({"operations": operations}, out_path)
+        return f"新建 Catalog 文件 {filename}"
     if action in ("set_field", "add_field", "remove_field", "add_record",
                   "clone_record", "remove_record"):
         member = _catalog_guard(member)
@@ -399,6 +461,59 @@ def _asset_kind(ext: str) -> str:
     return "other"
 
 
+def _preload_root(editor) -> tuple[str | None, ET.Element]:
+    member = next((item for item in editor.members
+                   if item.lower() == PRELOAD_MEMBER.lower()), None)
+    if member is None:
+        return None, ET.Element("Preload")
+    try:
+        root = ET.fromstring(editor.read(member))
+    except ET.ParseError as exc:
+        raise DataEditorError(f"Preload.xml XML 解析失败: {exc}")
+    if root.tag != "Preload":
+        raise DataEditorError("Preload.xml 根元素不是 Preload")
+    return member, root
+
+
+def _preload_asset_paths(editor) -> set[str]:
+    try:
+        _member, root = _preload_root(editor)
+    except DataEditorError:
+        return set()
+    paths = set()
+    for element in root:
+        if element.tag != "Asset":
+            continue
+        path = element.get("path")
+        if path:
+            paths.add(path.replace("/", "\\").lower())
+    return paths
+
+
+def _preload_asset_operation(editor, asset_member: str, kind: str,
+                             *, remove: bool = False) -> dict | None:
+    member, root = _preload_root(editor)
+    existing = next((element for element in root
+                     if element.tag == "Asset"
+                     and (element.get("path") or "").replace("/", "\\").lower()
+                     == asset_member.lower()), None)
+    if remove:
+        if existing is None:
+            return None
+        root.remove(existing)
+    else:
+        preload_type = PRELOAD_TYPES.get(kind, "Asset")
+        if existing is not None:
+            if existing.get("Type") == preload_type:
+                return None
+            existing.set("Type", preload_type)
+        else:
+            ET.SubElement(root, "Asset", {"path": asset_member, "Type": preload_type})
+    data = ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
+    return {"op": "replace" if member else "add",
+            "member": member or PRELOAD_MEMBER, "text": data.decode("utf-8")}
+
+
 def _asset_refs(editor, asset_names: list[str]) -> dict[str, list[dict]]:
     refs: dict[str, list[dict]] = {name.lower(): [] for name in asset_names}
     catalogs = []
@@ -412,24 +527,14 @@ def _asset_refs(editor, asset_names: list[str]) -> dict[str, list[dict]]:
                 continue
             catalogs.append((member, element.tag, element.get("id"),
                              ET.tostring(element, encoding="unicode").lower()))
-    preload = ""
-    if "Preload.xml" in editor.members:
-        try:
-            preload = editor.read("Preload.xml").decode("utf-8", "replace").lower()
-        except Exception:
-            preload = ""
-    for member in catalog_members(editor):
-        key = member.lower()
-        if key in refs and preload and key in preload:
-            refs[key].append({"member": "Preload.xml", "tag": "Preload", "id": ""})
+    preload_paths = _preload_asset_paths(editor)
     for name in asset_names:
         key = name.lower()
         for catalog_member, tag, record_id, xml_text in catalogs:
             if key in xml_text:
                 refs[key].append({"member": catalog_member, "tag": tag,
                                   "id": record_id})
-        if preload and key in preload and not any(
-                item["member"] == "Preload.xml" for item in refs[key]):
+        if key in preload_paths:
             refs[key].append({"member": "Preload.xml", "tag": "Preload", "id": ""})
     return refs
 
@@ -437,6 +542,7 @@ def _asset_refs(editor, asset_names: list[str]) -> dict[str, list[dict]]:
 def list_assets(editor) -> dict:
     names = asset_members(editor)
     refs = _asset_refs(editor, names)
+    preload_paths = _preload_asset_paths(editor)
     rows = []
     total_size = 0
     for member in names:
@@ -455,6 +561,7 @@ def list_assets(editor) -> dict:
             "sha256": hashlib.sha256(data).hexdigest()[:12],
             "refs": item_refs,
             "refCount": len(item_refs),
+            "preloaded": member.lower() in preload_paths,
         })
     return {
         "assets": rows,
@@ -519,10 +626,35 @@ def import_asset(editor, payload: dict, out_path) -> dict:
     data = _payload_bytes(payload)
     target = existing or name
     operation = "replace" if existing else "add"
-    editor.apply_plan({"operations": [{
+    operations = [{
         "op": operation, "member": target,
-        "data_base64": base64.b64encode(data).decode("ascii")}]}, out_path)
-    return {"label": f"导入资产 {target}", "asset": target, "size": len(data)}
+        "data_base64": base64.b64encode(data).decode("ascii")}]
+    preloaded = False
+    if payload.get("addPreload"):
+        kind = _asset_kind(target.rsplit(".", 1)[-1].lower() if "." in target else "")
+        preload_op = _preload_asset_operation(editor, target, kind, remove=False)
+        if preload_op is not None:
+            operations.append(preload_op)
+            preloaded = True
+    editor.apply_plan({"operations": operations}, out_path)
+    label = f"导入资产 {target}" + ("（加入 Preload）" if preloaded else "")
+    return {"label": label, "asset": target, "size": len(data), "preloaded": preloaded}
+
+
+def set_asset_preload(editor, payload: dict, out_path) -> dict:
+    member = _resolve_asset_member(editor, payload.get("name"))
+    action = str(payload.get("action") or "preload_add")
+    remove = action == "preload_remove"
+    kind = _asset_kind(member.rsplit(".", 1)[-1].lower() if "." in member else "")
+    preload_op = _preload_asset_operation(editor, member, kind, remove=remove)
+    if preload_op is None:
+        if remove:
+            raise DataEditorError(f"资产不在 Preload.xml 中: {member}")
+        raise DataEditorError(f"资产已在 Preload.xml 中: {member}")
+    editor.apply_plan({"operations": [preload_op]}, out_path)
+    label = (f"移出 Preload.xml {member}" if remove
+             else f"加入 Preload.xml {member}")
+    return {"label": label, "asset": member}
 
 
 def _ref_pattern(asset_name: str) -> re.Pattern:
@@ -628,4 +760,5 @@ def generate_wav(editor, payload: dict, out_path) -> dict:
         "name": name,
         "data_base64": base64.b64encode(data).decode("ascii"),
         "overwrite": True,
+        "addPreload": payload.get("addPreload"),
     }, out_path)
