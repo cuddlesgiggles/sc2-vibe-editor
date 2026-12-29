@@ -35,7 +35,9 @@
   - 带字面量参数的 Action/Condition 节点增删
   - 节点图 SVG（Trigger → Event/Condition/Action → 参数）
   - GalaxyScriptCompiler saved 模式编译预检按钮
-  - 仍缺：表达式/变量/自定义 FunctionDef 的完整 GUI 图编辑、原版编辑器保存真值。
+  - v1.64 增强：GUI 新建/改名/删除触发器；变量与自定义 FunctionDef 管理（自动 Return）；
+    节点参数支持字面量/变量/触发器引用、自定义函数节点；增强节点图可搜索、点击定位。
+  - 仍缺：嵌套函数表达式（参数=函数调用）GUI 编排、原版编辑器保存真值（CLI trigger-plan 支持）。
 
 ## 证据
 

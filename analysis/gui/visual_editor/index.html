@@ -18,6 +18,9 @@
       <button id="newBtn" title="新建地图">新建</button>
       <button id="aiBtn" title="用自然语言生成 Mod">AI 生成</button>
       <button id="uiBtn" title="设计游戏内 UI">UI 设计</button>
+      <button id="logicBtn" title="单位/技能/游戏逻辑图">逻辑图</button>
+      <button id="dataBtn" title="编辑 GameData Catalog 与地图资产">数据/资产</button>
+      <button id="nativeBtn" title="查看真实 SC2 编辑器窗口">原生编辑器</button>
       <button id="openBtn" title="打开地图 (Ctrl+O)">打开地图</button>
       <button id="saveBtn" title="另存为 (Ctrl+S)">另存为</button>
       <button id="propsBtn" title="地图属性">地图属性</button>
@@ -34,6 +37,7 @@
       <button id="themeBtn" title="切换主题">浅色</button>
     </div>
     <div class="topstatus" id="topStatus">未打开地图</div>
+    <div class="sync-pill" id="syncPill" title="MCP 推送 + 源地图文件监听：外部更新会自动重载或提示">实时同步</div>
   </header>
 
   <main>
@@ -62,7 +66,25 @@
         <div id="objectList" class="list muted">无对象。</div>
       </div>
       <div id="panel-triggers" class="tab-panel hidden">
-        <button id="triggerGraphBtn" class="panel-input" title="查看触发器节点图">查看节点图</button>
+        <div class="trigger-actions">
+          <button id="triggerGraphBtn" title="查看增强触发器节点图">节点图</button>
+          <button id="triggerLibBtn" title="管理变量与自定义函数">变量/函数</button>
+        </div>
+        <div class="trigger-mode">
+          <label class="field"><span>MapScript 模式</span>
+            <select id="triggerMapScriptMode">
+              <option value="regenerate">自动重生成 MapScript</option>
+              <option value="xml-only">仅修改触发器 XML（不重生成）</option>
+              <option value="overwrite">覆盖并重生成（自定义脚本）</option>
+            </select>
+          </label>
+          <div id="triggerModeHint" class="hint"></div>
+        </div>
+        <div class="trigger-new">
+          <input id="newTriggerName" placeholder="新触发器英文名，如 Agent Trigger">
+          <select id="newTriggerEvent" title="初始事件"></select>
+          <button id="newTriggerBtn" class="accent">新建</button>
+        </div>
         <input id="triggerSearch" class="panel-input" placeholder="搜索触发器…">
         <div id="triggerList" class="list muted">无触发器。</div>
       </div>
@@ -92,6 +114,12 @@
         <canvas id="canvas"></canvas>
         <div id="empty" class="empty">请打开一张地图。</div>
         <div id="brushHud" class="brush-hud hidden">笔刷：半径 2</div>
+        <div id="syncBanner" class="sync-banner hidden">
+          <span id="syncBannerText"></span>
+          <button id="syncReloadBtn" class="accent hidden">重载外部版本</button>
+          <button id="syncOpenBtn" class="accent hidden">打开新地图</button>
+          <button id="syncDismissBtn">忽略</button>
+        </div>
       </div>
       <div id="statusbar">
         <span id="statusMap">未打开</span>
@@ -190,6 +218,42 @@
     <div class="dialog-actions">
       <button data-close="aiDialog">取消</button>
       <button id="aiConfirm" class="accent">生成并打开</button>
+    </div>
+  </div>
+</div>
+
+<div id="nativeDialog" class="modal hidden">
+  <div class="dialog xwide">
+    <h2>原生编辑器画面</h2>
+    <p class="muted">启动真实的 SC2Editor_x64 打开当前工作副本快照；通过 PrintWindow 抓取编辑器界面，并对 GfxViewClass 视口做窗口 DC BitBlt 合成真实 3D 画面（不抢占焦点、窗口被遮挡也能抓）。原生编辑器里的改动不会自动回写，需在原生编辑器中另存后重新打开。</p>
+    <div class="native-toolbar">
+      <button id="nativeOpenBtn" class="accent">启动原生编辑器</button>
+      <button id="nativeCloseBtn">关闭编辑器</button>
+      <button id="nativeReloadBtn">重载当前地图</button>
+      <button id="nativeRefreshBtn">刷新画面</button>
+      <span id="nativeStatus" class="muted">未启动</span>
+    </div>
+    <div id="nativeView" class="native-view muted">点击“启动原生编辑器”查看真实编辑器画面。</div>
+    <div class="dialog-actions">
+      <button data-close="nativeDialog">关闭窗口</button>
+    </div>
+  </div>
+</div>
+
+<div id="logicDialog" class="modal hidden">
+  <div class="dialog xwide">
+    <h2>游戏逻辑图</h2>
+    <p class="muted">从 GameData Catalog 提取：单位 → 技能 → 效果 → Behavior → Actor → Button / Upgrade / UserData；点击节点看字段。</p>
+    <div class="logic-toolbar">
+      <input id="logicSearch" placeholder="搜索节点 / 类型…">
+      <span id="logicStats" class="muted"></span>
+    </div>
+    <div class="logic-layout">
+      <div id="logicGraph" class="graph-preview"></div>
+      <div id="logicDetail" class="logic-detail muted">点击节点查看字段。</div>
+    </div>
+    <div class="dialog-actions">
+      <button data-close="logicDialog">关闭</button>
     </div>
   </div>
 </div>
@@ -302,10 +366,169 @@
 <div id="triggerGraphDialog" class="modal hidden">
   <div class="dialog xwide">
     <h2>触发器节点图</h2>
-    <p class="muted">Trigger → Event / Condition / Action → 参数；点击关闭返回编辑器。</p>
+    <p class="muted">Trigger → Event / Condition / Action → 参数（含变量/触发器/自定义函数引用）；点击任意触发器或节点可定位到检查器。</p>
+    <div class="logic-toolbar">
+      <input id="triggerGraphSearch" placeholder="搜索触发器/函数/变量/参数…">
+      <span id="triggerGraphStats" class="muted"></span>
+    </div>
     <div id="triggerGraph" class="graph-preview"></div>
     <div class="dialog-actions">
       <button data-close="triggerGraphDialog" class="accent">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="triggerLibDialog" class="modal hidden">
+  <div class="dialog xwide">
+    <h2>触发器变量与自定义函数</h2>
+    <p class="muted">变量可被节点参数引用；自定义 Action/Function 可作为动作/条件节点使用（Function 返回值自动生成 Return）。</p>
+    <div class="ui-editor">
+      <div>
+        <h3>变量</h3>
+        <div id="triggerVarList" class="action-rows"></div>
+        <div class="lib-form">
+          <div class="grid2">
+            <label>名称 <input id="newVarName" placeholder="Counter"></label>
+            <label>类型
+              <select id="newVarType">
+                <option value="int">int</option>
+                <option value="fixed">fixed</option>
+                <option value="float">float</option>
+                <option value="bool">bool</option>
+                <option value="string">string</option>
+                <option value="text">text</option>
+              </select>
+            </label>
+            <label>作用域
+              <select id="newVarScope">
+                <option value="global">全局</option>
+                <option value="local">局部（属于触发器/函数）</option>
+              </select>
+            </label>
+            <label>所属（局部） <select id="newVarOwner"></select></label>
+          </div>
+          <label class="field">初值 <input id="newVarInitial" placeholder="0 / true / 文本"></label>
+          <button id="newVarBtn" class="accent">添加变量</button>
+        </div>
+      </div>
+      <div>
+        <h3>自定义函数（FunctionDef）</h3>
+        <div id="triggerFuncList" class="action-rows"></div>
+        <div class="lib-form">
+          <div class="grid2">
+            <label>名称 <input id="newFuncName" placeholder="AgentHeal"></label>
+            <label>种类
+              <select id="newFuncKind">
+                <option value="Action">Action（动作）</option>
+                <option value="Function">Function（函数）</option>
+              </select>
+            </label>
+            <label>返回类型
+              <select id="newFuncReturn">
+                <option value="void">void</option>
+                <option value="int">int</option>
+                <option value="fixed">fixed</option>
+                <option value="float">float</option>
+                <option value="bool">bool</option>
+                <option value="string">string</option>
+                <option value="text">text</option>
+              </select>
+            </label>
+            <label>参数（name:type，逗号分隔） <input id="newFuncParams" placeholder="amount:int"></label>
+          </div>
+          <label class="field">返回值（Function 非 void） <input id="newFuncReturnValue" placeholder="true / 0 / 文本"></label>
+          <div class="field"><span>函数体调用（可选）</span><div id="newFuncBody" class="member-list"></div></div>
+          <button id="newFuncBtn" class="accent">添加函数</button>
+        </div>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button data-close="triggerLibDialog" class="accent">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="dataDialog" class="modal hidden">
+  <div class="dialog xwide">
+    <h2>游戏数据与资产</h2>
+    <div class="data-tabs">
+      <button data-datatab="catalog" class="active">游戏数据（GameData）</button>
+      <button data-datatab="assets">资产（Assets）</button>
+      <span id="dataStats" class="muted"></span>
+    </div>
+    <div id="dataCatalogPanel">
+      <div class="data-layout">
+        <div class="data-left">
+          <select id="dataCatalogFilter" title="按 Catalog 文件筛选"></select>
+          <input id="dataRecordSearch" class="panel-input" placeholder="搜索 ID / Tag / Parent…">
+          <div id="dataRecordList" class="list data-record-list"></div>
+          <div class="lib-form">
+            <div class="field"><span>新建记录</span>
+              <input id="dataNewTag" placeholder="Tag，如 CButton">
+              <input id="dataNewId" placeholder="新 ID，如 AgentButton">
+              <input id="dataNewParent" placeholder="Parent（可选）">
+            </div>
+            <button id="dataAddRecordBtn" class="accent">添加记录</button>
+          </div>
+        </div>
+        <div class="data-right">
+          <div id="dataRecordHeader" class="muted">选择左侧记录查看字段。</div>
+          <div id="dataRecordActions" class="actions"></div>
+          <div id="dataFields" class="action-rows data-fields"></div>
+          <div class="lib-form">
+            <div class="grid2">
+              <label>字段 Tag <input id="dataFieldTag" placeholder="LifeMax"></label>
+              <label>Index（可选） <input id="dataFieldIndex" placeholder="0 / Minerals"></label>
+              <label>属性名 <input id="dataFieldAttr" value="value"></label>
+              <label>值 <input id="dataFieldValue" placeholder="100"></label>
+            </div>
+            <label class="field">父路径 <select id="dataFieldParent"></select></label>
+            <button id="dataAddFieldBtn" class="accent">添加字段</button>
+          </div>
+          <div class="lib-form">
+            <div class="actions">
+              <button id="dataRawLoadBtn">加载整份 Catalog XML</button>
+              <button id="dataRawSaveBtn" class="accent">保存 XML</button>
+            </div>
+            <textarea id="dataRawXml" rows="8" spellcheck="false" placeholder="选择左侧 Catalog 文件后点击「加载整份 Catalog XML」"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="dataAssetsPanel" class="hidden">
+      <div class="data-layout">
+        <div class="data-left">
+          <div class="lib-form data-asset-import">
+            <div class="grid2">
+              <label>目标路径 <input id="assetImportName" placeholder="Assets\Textures\icon.png"></label>
+              <label>本地文件 <input id="assetFile" type="file"></label>
+            </div>
+            <label class="row"><input id="assetOverwrite" type="checkbox"> 覆盖已存在资产</label>
+            <div class="actions">
+              <button id="assetImportBtn" class="accent">导入/覆盖</button>
+              <button id="assetWavBtn">生成提示音 WAV</button>
+            </div>
+            <div class="hint">支持 Models/Portraits (*.m3)、Textures (*.dds/png/jpg/webp)、Sounds (*.wav/ogg/mp3)。生成 WAV 会把目标路径填 Assets\Sounds\xxx.wav（留空则 beep.wav）。</div>
+          </div>
+          <div id="assetList" class="list data-record-list"></div>
+        </div>
+        <div class="data-right">
+          <div id="assetHeader" class="muted">选择左侧资产预览。</div>
+          <div id="assetPreview" class="asset-preview"></div>
+          <div id="assetRefs" class="muted"></div>
+          <div class="lib-form">
+            <label class="field">重命名为 <input id="assetRenameInput"></label>
+            <label class="row"><input id="assetUpdateRefs" type="checkbox" checked> 重命名时同步更新 Catalog/Preload 引用</label>
+            <div class="actions">
+              <button id="assetRenameBtn">重命名</button>
+              <button id="assetDeleteBtn">删除资产</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button data-close="dataDialog" class="accent">关闭</button>
     </div>
   </div>
 </div>

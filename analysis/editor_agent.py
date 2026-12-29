@@ -2591,6 +2591,20 @@ class AgentMapEditor:
         variables = []
         parameters = {}
         element_map = {(el.get("Type"), el.get("Id")): el for el in root.findall("Element")}
+        variable_scopes = {}
+        root_items_element = root.find("Root")
+        if root_items_element is not None:
+            for item in root_items_element.findall("Item"):
+                if item.get("Type") == "Variable" and item.get("Id"):
+                    variable_scopes[item.get("Id")] = ("global", None, None)
+        for element in root.findall("Element"):
+            owner_type = element.get("Type")
+            owner_id = element.get("Id")
+            if owner_type not in ("Trigger", "FunctionDef") or not owner_id:
+                continue
+            for ref in element.findall("Variable"):
+                if ref.get("Id"):
+                    variable_scopes[ref.get("Id")] = ("local", owner_type, owner_id)
         for el in root.findall("Element"):
             if el.get("Type") == "FunctionDef":
                 parameter_defs = []
@@ -2627,17 +2641,36 @@ class AgentMapEditor:
                         "value": initial_element.findtext("Value"),
                         "value_type": value_type.get("Type") if value_type is not None else None,
                     }
+                scope, owner_type, owner_id = variable_scopes.get(
+                    el.get("Id"), ("global", None, None))
                 variables.append({
                     "id": el.get("Id"),
                     "name": names.get(f"Variable/Name/{el.get('Id')}")
                            or el.findtext("Identifier"),
                     "type": variable_type.get("Value") if variable_type is not None else None,
                     "initial": initial,
+                    "scope": scope,
+                    "owner_type": owner_type,
+                    "owner": owner_id,
                 })
             elif el.get("Type") == "Param":
                 definition = el.find("ParameterDef")
                 value_type = el.find("ValueType")
                 value_id = el.find("ValueId")
+                expression = None
+                for child_tag, expression_kind in (
+                        ("FunctionCall", "function_call"),
+                        ("Variable", "variable"),
+                        ("ValueElement", "trigger"),
+                        ("Parameter", "parameter"),
+                        ("Preset", "preset")):
+                    child = el.find(child_tag)
+                    if child is None:
+                        continue
+                    expression = {"kind": expression_kind, "id": child.get("Id")}
+                    if child.get("Library"):
+                        expression["library"] = child.get("Library")
+                    break
                 parameters[el.get("Id")] = {
                     "id": el.get("Id"),
                     "library": definition.get("Library") if definition is not None else None,
@@ -2645,6 +2678,7 @@ class AgentMapEditor:
                     "value": el.findtext("Value"),
                     "value_id": value_id.get("Id") if value_id is not None else None,
                     "value_type": value_type.get("Type") if value_type is not None else None,
+                    "expression": expression,
                 }
         for el in root.findall("Element"):
             if el.get("Type") == "Trigger":
@@ -2654,6 +2688,7 @@ class AgentMapEditor:
                     "events": [x.get("Id") for x in el.findall("Event")],
                     "conditions": [x.get("Id") for x in el.findall("Condition")],
                     "actions": [x.get("Id") for x in el.findall("Action")],
+                    "localVariables": [ref.get("Id") for ref in el.findall("Variable")],
                 })
             elif el.get("Type") == "FunctionCall":
                 function = el.find("FunctionDef")
@@ -2662,12 +2697,19 @@ class AgentMapEditor:
                 function_id = function.get("Id") if function is not None else None
                 spec = _native_spec(library, function_id)
                 native_name = spec["name"] if spec else None
+                local_name = None
+                if not library and function_id:
+                    local_definition = element_map.get(("FunctionDef", str(function_id)))
+                    if local_definition is not None:
+                        local_name = (names.get(f"FunctionDef/Name/{function_id}")
+                                      or local_definition.findtext("Identifier"))
                 calls.append({
                     "id": el.get("Id"),
                     "name": names.get(f"FunctionCall/Name/{el.get('Id')}")
-                           or inferred_names.get(el.get("Id")) or native_name,
+                           or local_name or inferred_names.get(el.get("Id")) or native_name,
                     "name_source": "trigger_strings"
                                    if names.get(f"FunctionCall/Name/{el.get('Id')}")
+                                   else "local_function" if local_name
                                    else "mapscript" if inferred_names.get(el.get("Id"))
                                    else "native_api" if native_name else None,
                     "library": library,
@@ -2701,11 +2743,12 @@ class AgentMapEditor:
                           function_names: dict[str, str] | None = None,
                           map_name: str | None = None,
                           library_inits: dict[str, str] | None = None,
-                          library_includes: dict[str, str] | None = None):
+                          library_includes: dict[str, str] | None = None,
+                          allow_custom_mapscript: bool = False):
         if trigger_strings is None:
             trigger_strings = self.read(r"enUS.SC2Data\LocalizedData\TriggerStrings.txt")
         current = self.read("MapScript.galaxy").decode("utf-8", "replace")
-        if "Generated Map Script" not in current[:512]:
+        if "Generated Map Script" not in current[:512] and not allow_custom_mapscript:
             raise ValueError("拒绝覆盖自定义 MapScript.galaxy")
         inferred = {
             f"{item['library']}:{item['function_id']}": item["name"]
@@ -3090,7 +3133,8 @@ class AgentMapEditor:
                            function_names: dict[str, str] | None = None,
                            map_name: str | None = None,
                            library_inits: dict[str, str] | None = None,
-                           library_includes: dict[str, str] | None = None) -> dict:
+                           library_includes: dict[str, str] | None = None,
+                           allow_custom_mapscript: bool = False) -> dict:
         operations = plan.get("operations")
         if not isinstance(operations, list) or not operations:
             raise ValueError("trigger plan.operations 必须是非空数组")
@@ -3510,23 +3554,37 @@ class AgentMapEditor:
                 library = op.get("library") or (
                     definition.get("Library") if definition is not None else None)
                 definition_id = op.get("parameter_id")
+                call_function_id = definition.get("Id") if definition is not None else None
                 if not definition_id and op.get("parameter_index") is not None:
-                    spec = _native_spec(library, definition.get("Id") if definition is not None else None)
                     try:
                         index = int(op["parameter_index"])
                     except (TypeError, ValueError):
                         raise ValueError(f"操作 {number} 的 parameter_index 不是整数")
-                    if (spec is None or not spec["param_def_ids_complete"]
-                            or not 0 <= index < len(spec["param_def_ids"])):
-                        raise ValueError(
-                            f"操作 {number} 无法按序号解析 ParamDef: {index}")
-                    definition_id = spec["param_def_ids"][index]
-                if not library or not definition_id:
-                    raise ValueError(f"操作 {number} 缺少 library/parameter_id")
+                    if library:
+                        spec = _native_spec(library, call_function_id)
+                        if (spec is None or not spec["param_def_ids_complete"]
+                                or not 0 <= index < len(spec["param_def_ids"])):
+                            raise ValueError(
+                                f"操作 {number} 无法按序号解析 ParamDef: {index}")
+                        definition_id = spec["param_def_ids"][index]
+                    else:
+                        local_function = find_element("FunctionDef", str(call_function_id))
+                        local_params = ([ref.get("Id") for ref in local_function.findall("Parameter")]
+                                        if local_function is not None else [])
+                        if not 0 <= index < len(local_params):
+                            raise ValueError(
+                                f"操作 {number} 无法解析本地 FunctionDef 参数序号: {index}")
+                        definition_id = local_params[index]
+                if not definition_id:
+                    raise ValueError(f"操作 {number} 缺少 parameter_id")
+                if not library and find_element("FunctionDef", str(call_function_id)) is None:
+                    raise ValueError(f"操作 {number} 的本地 FunctionDef 不存在: {call_function_id}")
                 ET.SubElement(call, "Parameter", {"Type": "Param", "Id": parameter_id})
                 parameter = ET.SubElement(root, "Element", {"Type": "Param", "Id": parameter_id})
-                ET.SubElement(parameter, "ParameterDef", {
-                    "Type": "ParamDef", "Library": str(library), "Id": str(definition_id)})
+                parameter_def_attrs = {"Type": "ParamDef", "Id": str(definition_id)}
+                if library:
+                    parameter_def_attrs["Library"] = str(library)
+                ET.SubElement(parameter, "ParameterDef", parameter_def_attrs)
                 expression = op.get("expression")
                 if expression is not None:
                     if not isinstance(expression, dict):
@@ -3706,7 +3764,8 @@ class AgentMapEditor:
             generated, inferred, inits, includes = self._render_mapscript(
                 data, trigger_strings=trigger_strings, function_names=function_names,
                 map_name=map_name, library_inits=library_inits,
-                library_includes=library_includes)
+                library_includes=library_includes,
+                allow_custom_mapscript=allow_custom_mapscript)
             replacements["MapScript.galaxy"] = generated
             generated_metadata = (inferred, inits, includes)
         result = self._replace_many(replacements, out_path)

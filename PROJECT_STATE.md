@@ -3867,3 +3867,56 @@ v1.23.0 已补神器能量三技能）。
   `passed=true`（commander=4、kitSlots=4、trains 2/2、calldowns=4、level 15、
   perksApplied=10、masteryPoints=9、masteryUpgradeActual=6、prestigeActive=1）。
 - 新增 `test_coop_custom_commander_plan_and_script`；全量 195/195；版本 1.61.0。
+
+### v1.62.0（2026-12-28）：逻辑图 + 原生编辑器实时画面
+
+- 新增 `analysis/logic_graph.py` 与 `GET /api/logic`：从地图 GameData Catalog
+  解析单位→技能→效果→Behavior→Actor→Button/Upgrade/UserData 引用图，编辑器新增
+  逻辑图对话框（搜索/字段/点击节点）。
+- 新增 `analysis/native_editor.py` 与 `/api/native/{open,status,close,png}`：
+  启动真实 `SC2Editor_x64.exe` 打开工作副本快照，PrintWindow + GfxViewClass
+  BitBlt 合成 3D 视口，不抢焦点、最小化可恢复、自动取消 Downloading Data。
+- 全量回归 197/197；版本 1.62.0。
+
+### v1.63.0（2026-12-29）：MCP→网页实时同步
+
+- MCP `sc2_vibe_apply`/`sc2_vibe_run` 写图成功后 POST 编辑器 `/api/mcp/notify`
+  （`SC2_VIBE_EDITOR_URL`）；可视化编辑器新增源地图文件监听（1s）与
+  `GET /api/sync`、`POST /api/reload`：干净自动重载、有本地编辑时提示
+  「重载外部版本/忽略」、新地图提示打开；顶栏「实时同步」。
+- 新增 4 项同步单测；全量回归 201/201；版本 1.63.0。
+
+### v1.64.0（2026-12-29）：触发器图增强
+
+- 触发器面板新建（默认 MapInit 事件）/检查器改名/删除；「变量/函数」弹窗管理
+  全局/局部变量与自定义 FunctionDef（Action/Function 自动 Return）；节点参数支持
+  字面量/变量/触发器引用、自定义函数节点；增强节点图显示参数解析、函数/变量区、
+  搜索与点击定位。
+- `trigger_list()` 暴露变量作用域/所属、参数表达式、本地函数调用名；
+  `apply_trigger_plan` 支持本地 FunctionDef 参数解析；Session 编辑入口加锁修复
+  `/api/info` 并发导致 Windows `os.replace` `WinError 5`。
+- 新增 2 项触发器单测；全量回归 203/203；版本 1.64.0。
+
+### v1.65.0（2026-12-29）：Data/Assets 编辑面板
+
+- 新增 `analysis/data_editor.py` 与 `/api/data*`、`/api/asset*`：
+  Catalog 记录浏览/搜索、叶子字段编辑、加/删字段、克隆/删除/新建记录、
+  整份 Catalog XML 替换；Assets 列表+Catalog/Preload 引用分析、文件/base64 导入、
+  图片预览（DDS/PNG 等 Pillow 转 PNG）、音频播放、重命名/删除、生成提示音 WAV。
+- 编辑器顶栏新增「数据/资产」按钮与双标签对话框；新增 2 项单测；
+  全量回归 205/205；版本 1.65.0。
+
+### v1.66.0（2026-12-29）：P0 加固（自定义 MapScript 模式 + 资产引用保护 + 真机验收）
+
+- `info.mapScriptCustom` 检测自定义 MapScript；触发器支持
+  `mapScriptMode: regenerate/xml-only/overwrite`，自定义图默认 `xml-only` 并提示，
+  默认 `regenerate` 明确拒绝，`overwrite` 显式允许覆盖重生成（历史可撤销、原图不变）。
+- `delete_asset` 对仍被 Catalog/Preload 引用的资产拒绝（需 `force=true`，前端确认框
+  列出引用）；`rename_asset` 默认 `updateRefs=true` 同步改写 Catalog/Preload 引用
+  （前端开关默认勾选）。
+- 真机两轮验收：Vesper 副本上同时做 Catalog 加字段（Tooltip）、导入 WAV、
+  自定义 MapScript 下 `xml-only` 加变量；`verify --bank VibeCoopCommander --tries 2`
+  实测 `passed=True/two_loads=True`，两次均“已进图”，Bank 两次均找到且新鲜。
+- 证据：`build/visual_editor/p0_trigger_ui_result.json`、`p0_assets_ui_result.json`、
+  `p0_verify_prepare.json`、`p0_two_load_verify_result.json`、
+  `p0_two_load_verify_screen.png`；全量回归 206/206；版本 1.66.0。

@@ -29,9 +29,18 @@
     brush: { radius: 2, delta: 0.25, flags: 0, layer: 0, texture: 0, cliff: 6 },
     show: { terrain: true, flags: false, cliffs: false, units: true, doodads: true, points: true, regions: true },
     place: { kind: "ObjectUnit", type: "Marine", player: 1, regionName: "" },
-    nativeFunctions: { action: [], condition: [] },
+    nativeFunctions: { action: [], condition: [], event: [] },
+    triggerGraphQuery: "",
+    triggerModeSession: "",
+    data: {
+      catalogs: [], records: [], assets: [], filteredRecords: [],
+      selectedCatalog: "", selectedRecord: null, detail: null,
+      recordQuery: "", selectedAsset: null, pendingFile: null, tab: "catalog",
+    },
     job: null,
     jobTimer: null,
+    nativeTimer: null,
+    sync: { timer: null, busy: false, mutation: false, bannerEvent: null, lastEventId: localStorage.getItem("sc2ve-last-event") || "" },
     theme: localStorage.getItem("sc2ve-theme") || "dark",
   };
 
@@ -478,47 +487,448 @@
         `<option value="${escapeHtml(val)}"${String(val) === String(value) ? " selected" : ""}>${escapeHtml(text)}</option>`).join("")}</select></label>`;
   }
 
+  const KIND_LABELS = {
+    unit: "单位", ability: "技能", effect: "效果", behavior: "Behavior",
+    actor: "Actor", button: "按钮", upgrade: "升级", userdata: "UserData",
+    other: "其它",
+  };
+  const KIND_COLORS = {
+    unit: "#62cdeb", ability: "#7bd88f", effect: "#e6b450", behavior: "#ec7078",
+    actor: "#b464dc", button: "#5ad2d2", upgrade: "#e6823c", userdata: "#c8d66b",
+    other: "#8a98a8",
+  };
+
+  function renderLogicGraph() {
+    const data = state.logic;
+    if (!data) return "";
+    const query = (state.logicQuery || "").trim().toLowerCase();
+    const allOrder = data.order || Object.keys(KIND_LABELS);
+    const groups = {};
+    for (const node of data.nodes || []) (groups[node.kind] ||= []).push(node);
+    const order = allOrder.filter((kind) => (groups[kind] || []).length);
+    const colWidth = 250, nodeWidth = 206, nodeHeight = 34, rowGap = 12, pad = 24;
+    const positions = {};
+    let maxRows = 1;
+    order.forEach((kind, col) => {
+      const rows = (groups[kind] || []).slice().sort((a, b) => a.label.localeCompare(b.label));
+      maxRows = Math.max(maxRows, rows.length);
+      rows.forEach((node, row) => {
+        positions[node.id] = { x: pad + col * colWidth, y: 54 + row * (nodeHeight + rowGap), kind };
+      });
+    });
+    const width = pad * 2 + order.length * colWidth;
+    const height = 54 + maxRows * (nodeHeight + rowGap) + pad;
+    const parts = [];
+    for (let i = 0; i < order.length; i++) {
+      const kind = order[i];
+      parts.push(`<text x="${pad + i * colWidth}" y="26" fill="${KIND_COLORS[kind] || "#8a98a8"}" font-family="Segoe UI, Microsoft YaHei" font-size="14" font-weight="600">${escapeHtml(KIND_LABELS[kind] || kind)} (${(groups[kind] || []).length})</text>`);
+    }
+    for (const edge of data.edges || []) {
+      const a = positions[edge.from], b = positions[edge.to];
+      if (!a || !b) continue;
+      const x1 = a.x + nodeWidth, y1 = a.y + nodeHeight / 2;
+      const x2 = b.x, y2 = b.y + nodeHeight / 2;
+      const dim = query && !String(edge.from).toLowerCase().includes(query) && !String(edge.to).toLowerCase().includes(query);
+      const mid = (x1 + x2) / 2;
+      parts.push(`<path d="M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}" fill="none" stroke="${dim ? "#22303d" : "#3e566b"}" stroke-width="1.2"/>`);
+    }
+    for (const node of data.nodes || []) {
+      const p = positions[node.id];
+      if (!p) continue;
+      const match = !query || node.id.toLowerCase().includes(query) || node.label.toLowerCase().includes(query) || node.kind.toLowerCase().includes(query);
+      const color = KIND_COLORS[node.kind] || KIND_COLORS.other;
+      const label = node.label.length > 28 ? node.label.slice(0, 27) + "…" : node.label;
+      parts.push(`<g data-logic-node="${escapeHtml(node.id)}" style="cursor:pointer" opacity="${match ? 1 : 0.18}">`);
+      parts.push(`<rect x="${p.x}" y="${p.y}" width="${nodeWidth}" height="${nodeHeight}" rx="5" fill="#1b232d" stroke="${color}" stroke-width="1.4"/>`);
+      parts.push(`<text x="${p.x + 8}" y="${p.y + 22}" fill="#dde4ec" font-family="Segoe UI, Microsoft YaHei" font-size="12">${escapeHtml(label)}</text>`);
+      parts.push(`</g>`);
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="#101820"/>${parts.join("")}</svg>`;
+  }
+
+  function renderLogicDetail(node) {
+    if (!node) { $("#logicDetail").textContent = "点击节点查看字段。"; return; }
+    const lines = [
+      `类型: ${KIND_LABELS[node.kind] || node.kind} (${node.tag})`,
+      `ID: ${node.rawId}`,
+      `Parent: ${node.parent || "—"}`,
+      `来源: ${node.member || "—"}`,
+    ];
+    for (const [key, value] of Object.entries(node.fields || {})) lines.push(`${key}: ${value}`);
+    $("#logicDetail").textContent = lines.join("\n");
+  }
+
+  function bindLogicGraph() {
+    const graph = $("#logicGraph");
+    if (!graph) return;
+    graph.addEventListener("click", (ev) => {
+      const target = ev.target.closest("[data-logic-node]");
+      if (!target) return;
+      const node = (state.logic?.nodes || []).find((item) => item.id === target.dataset.logicNode);
+      renderLogicDetail(node);
+    });
+  }
+
+  async function openLogic() {
+    try {
+      const data = await api("/api/logic", undefined, "GET");
+      state.logic = data;
+      state.logicQuery = "";
+      const stats = data.stats || {};
+      const kinds = Object.entries(stats.kinds || {}).map(([k, v]) => `${KIND_LABELS[k] || k} ${v}`).join(" · ");
+      $("#logicStats").textContent = `${stats.nodes || 0} 节点 · ${stats.edges || 0} 条引用 · ${kinds}${(data.missing || []).length ? ` · ${data.missing.length} 外链` : ""}`;
+      $("#logicSearch").value = "";
+      $("#logicGraph").innerHTML = renderLogicGraph();
+      renderLogicDetail(null);
+      $("#logicDialog").classList.remove("hidden");
+    } catch (e) { toast(e.message, true); }
+  }
+
+  function stopNativePoll() {
+    if (state.nativeTimer) { clearTimeout(state.nativeTimer); state.nativeTimer = null; }
+  }
+
+  function renderNativeStatus(st) {
+    const labels = {
+      idle: "未启动", starting: "启动中", loaded: "运行中", exited: "已退出",
+      timeout: "等待超时", closed: "已关闭",
+    };
+    const parts = [labels[st.stage] || st.stage];
+    if (st.pid) parts.push("PID " + st.pid);
+    if (st.elapsed) parts.push(st.elapsed + "s");
+    if (st.message) parts.push(st.message);
+    $("#nativeStatus").textContent = parts.join(" · ");
+    $("#nativeStatus").style.color = st.loaded ? "var(--ok)" : (st.stage === "starting" ? "var(--warn)" : "");
+    $("#nativeOpenBtn").disabled = !!st.running;
+    $("#nativeCloseBtn").disabled = !st.running;
+    if (!st.loaded) {
+      $("#nativeView").textContent = st.message || (st.running ? "等待编辑器窗口…" : "点击“启动原生编辑器”查看真实编辑器画面。");
+    }
+  }
+
+  async function pollNative() {
+    if ($("#nativeDialog").classList.contains("hidden")) { stopNativePoll(); return; }
+    try {
+      const st = await api("/api/native/status", undefined, "GET");
+      renderNativeStatus(st);
+      if (st.loaded) {
+        const view = $("#nativeView");
+        let img = $("#nativeImg");
+        if (!img) {
+          view.textContent = "";
+          img = document.createElement("img");
+          img.id = "nativeImg";
+          img.alt = "原生编辑器实时画面";
+          img.onerror = () => { $("#nativeStatus").textContent = "截图抓取失败，稍后自动重试"; };
+          view.appendChild(img);
+        }
+        img.src = "/api/native.png?t=" + Date.now();
+      } else {
+        const view = $("#nativeView");
+        if (view.querySelector("img")) view.textContent = st.message || "等待编辑器窗口…";
+      }
+    } catch (e) {
+      $("#nativeStatus").textContent = "状态查询失败：" + e.message;
+    }
+    state.nativeTimer = setTimeout(pollNative, 1500);
+  }
+
+  async function openNative() {
+    $("#nativeDialog").classList.remove("hidden");
+    try {
+      const st = await api("/api/native/status", undefined, "GET");
+      renderNativeStatus(st);
+      stopNativePoll();
+      if (st.running || st.loaded) pollNative();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function startNative() {
+    $("#nativeOpenBtn").disabled = true;
+    $("#nativeStatus").textContent = "正在启动原生编辑器，首次加载可能需要几十秒…";
+    try {
+      const st = await api("/api/native/open", {}, "POST");
+      renderNativeStatus(st);
+      stopNativePoll();
+      pollNative();
+    } catch (e) {
+      $("#nativeOpenBtn").disabled = false;
+      $("#nativeStatus").textContent = "启动失败：" + e.message;
+      toast(e.message, true);
+    }
+  }
+
+  async function closeNative() {
+    try {
+      const st = await api("/api/native/close", {}, "POST");
+      stopNativePoll();
+      renderNativeStatus(st);
+      $("#nativeView").textContent = "点击“启动原生编辑器”查看真实编辑器画面。";
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function reloadNative() {
+    try {
+      await api("/api/native/close", {}, "POST");
+      stopNativePoll();
+      $("#nativeView").textContent = "正在重新加载当前地图快照…";
+      const st = await api("/api/native/open", {}, "POST");
+      renderNativeStatus(st);
+      pollNative();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function refreshNative() {
+    try {
+      const st = await api("/api/native/status", undefined, "GET");
+      renderNativeStatus(st);
+      if (st.loaded) {
+        const img = $("#nativeImg");
+        if (img) img.src = "/api/native.png?t=" + Date.now();
+      }
+    } catch (e) { toast(e.message, true); }
+  }
+
+  function triggerParamText(param) {
+    if (!param) return "";
+    const expr = param.expression;
+    if (expr) {
+      const id = expr.id || "";
+      if (expr.kind === "variable") {
+        const item = (state.info?.triggerVariables || []).find((v) => v.id === id);
+        return `变量:${item?.name || id}`;
+      }
+      if (expr.kind === "trigger") {
+        const item = (state.info?.triggers || []).find((t) => t.id === id);
+        return `触发器:${item?.name || id}`;
+      }
+      if (expr.kind === "function_call") {
+        const item = (state.info?.triggerCalls || []).find((c) => c.id === id);
+        return `表达式:${item?.name || id}`;
+      }
+      if (expr.kind === "preset") return `预设:${expr.id}`;
+      if (expr.kind === "parameter") return `参数:${expr.id}`;
+      return `${expr.kind}:${id}`;
+    }
+    if (param.value !== null && param.value !== undefined && param.value !== "") return String(param.value);
+    if (param.value_id) return `触发器:${param.value_id}`;
+    if (param.missing) return "缺参数";
+    return "";
+  }
+
+  function triggerCallText(callId, calls) {
+    const call = calls[callId];
+    if (!call) return callId;
+    const params = (call.parameters || []).map(triggerParamText).filter(Boolean).join(", ");
+    return (call.name || "?") + (params ? `(${params})` : "");
+  }
+
   function renderTriggerGraph() {
     const triggers = state.info?.triggers || [];
     const calls = {};
     for (const call of state.info?.triggerCalls || []) calls[call.id] = call;
-    const nodeText = (id) => {
-      const call = calls[id];
-      if (!call) return id;
-      const params = (call.parameters || []).map((p) =>
-        p.value ?? p.value_id ?? p.expression ?? "").filter(Boolean).join(", ");
-      return call.name + (params ? `(${params})` : "");
-    };
-    let y = 20;
+    const functions = state.info?.triggerFunctions || [];
+    const variables = state.info?.triggerVariables || [];
+    const query = (state.triggerGraphQuery || "").trim().toLowerCase();
+    const matches = (text) => !query || String(text).toLowerCase().includes(query);
     const parts = [];
-    let height = 80;
+    let y = 20;
     for (const trigger of triggers) {
       const rows = [];
       for (const id of trigger.events || []) rows.push(["事件", id, "#62cdeb"]);
       for (const id of trigger.conditions || []) rows.push(["条件", id, "#dcc346"]);
       for (const id of trigger.actions || []) rows.push(["动作", id, "#7bd88f"]);
       const blockHeight = Math.max(60, rows.length * 30 + 20);
-      parts.push(`<rect x="20" y="${y}" width="220" height="${blockHeight}" rx="6" fill="#252f3b" stroke="#62cdeb"/>`);
+      const triggerText = `${trigger.name || trigger.id} ${trigger.id} ${rows.map((row) => triggerCallText(row[1], calls)).join(" ")}`;
+      const dim = !matches(triggerText);
+      parts.push(`<g data-graph-trigger="${escapeHtml(trigger.id)}" style="cursor:pointer" opacity="${dim ? 0.18 : 1}">`);
+      parts.push(`<rect x="20" y="${y}" width="240" height="${blockHeight}" rx="6" fill="#252f3b" stroke="#62cdeb"/>`);
       parts.push(`<text x="34" y="${y + 26}" fill="#dde4ec" font-family="Segoe UI, Microsoft YaHei" font-size="14" font-weight="600">${escapeHtml(trigger.name || trigger.id)}</text>`);
       parts.push(`<text x="34" y="${y + 46}" fill="#8a98a8" font-family="Consolas" font-size="11">${escapeHtml(trigger.id)}</text>`);
+      parts.push(`</g>`);
       let ry = y + 18;
       for (const [kind, id, color] of rows) {
-        const text = `${kind}: ${nodeText(id)}`;
-        parts.push(`<line x1="240" y1="${y + 30}" x2="300" y2="${ry}" stroke="#33404f" stroke-width="1.5"/>`);
-        parts.push(`<rect x="300" y="${ry - 14}" width="${Math.min(560, 120 + text.length * 7)}" height="24" rx="4" fill="#1b232d" stroke="${color}"/>`);
-        parts.push(`<text x="308" y="${ry + 2}" fill="#dde4ec" font-family="Segoe UI, Microsoft YaHei" font-size="12">${escapeHtml(text)}</text>`);
+        const text = `${kind}: ${triggerCallText(id, calls)}`;
+        const rowDim = !matches(text) && !matches(trigger.name || trigger.id);
+        parts.push(`<g data-graph-trigger="${escapeHtml(trigger.id)}" data-graph-call="${escapeHtml(id)}" style="cursor:pointer" opacity="${rowDim && query ? 0.18 : 1}">`);
+        parts.push(`<line x1="260" y1="${y + 30}" x2="308" y2="${ry}" stroke="#33404f" stroke-width="1.5"/>`);
+        parts.push(`<rect x="308" y="${ry - 14}" width="${Math.min(660, 130 + text.length * 7)}" height="24" rx="4" fill="#1b232d" stroke="${color}"/>`);
+        parts.push(`<text x="316" y="${ry + 2}" fill="#dde4ec" font-family="Segoe UI, Microsoft YaHei" font-size="12">${escapeHtml(text)}</text>`);
+        parts.push(`</g>`);
         ry += 30;
       }
       y += blockHeight + 24;
-      height = y + 20;
     }
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="920" height="${height}" viewBox="0 0 920 ${height}">${parts.join("")}</svg>`;
+    const sectionsY = y + 12;
+    const columns = [
+      { title: `自定义函数 (${functions.length})`, color: "#e6b450", x: 20, rows: functions.map((fn) => ({
+        text: `${fn.name || fn.id} · ${fn.kind === "Action" ? "Action/void" : "Function/" + (fn.return_type || "void")}` +
+          ` · 参数[${(fn.parameters || []).map((p) => `${p.name}:${p.type}`).join(", ") || "无"}]` +
+          ` · 函数体[${(fn.body || []).map((id) => triggerCallText(id, calls)).join("; ") || "空"}]`,
+      })) },
+      { title: `变量 (${variables.length})`, color: "#b464dc", x: 530, rows: variables.map((v) => {
+        const ownerName = v.owner ? ((triggers.find((t) => t.id === v.owner)?.name) ||
+          (functions.find((f) => f.id === v.owner)?.name) || v.owner) : "";
+        return {
+          text: `${v.name || v.id} · ${v.type || "?"} · ${v.scope === "local" ? "局部@" + ownerName : "全局"}` +
+            (v.initial ? ` = ${v.initial.value ?? v.initial.preset ?? v.initial.value_type ?? "?"}` : ""),
+        };
+      }) },
+    ];
+    let maxY = sectionsY;
+    for (const column of columns) {
+      let cy = sectionsY;
+      parts.push(`<text x="${column.x}" y="${cy + 14}" fill="${column.color}" font-family="Segoe UI, Microsoft YaHei" font-size="13" font-weight="600">${escapeHtml(column.title)}</text>`);
+      cy += 26;
+      if (!column.rows.length) {
+        parts.push(`<text x="${column.x}" y="${cy + 12}" fill="#8a98a8" font-family="Segoe UI, Microsoft YaHei" font-size="12">暂无</text>`);
+        cy += 26;
+      }
+      for (const row of column.rows) {
+        const dim = !matches(row.text);
+        parts.push(`<rect x="${column.x}" y="${cy}" width="490" height="24" rx="4" fill="#1b232d" stroke="${column.color}" opacity="${dim ? 0.18 : 1}"/>`);
+        parts.push(`<text x="${column.x + 8}" y="${cy + 16}" fill="#dde4ec" font-family="Segoe UI, Microsoft YaHei" font-size="11" opacity="${dim ? 0.18 : 1}">${escapeHtml(row.text.length > 72 ? row.text.slice(0, 71) + "…" : row.text)}</text>`);
+        cy += 30;
+      }
+      maxY = Math.max(maxY, cy);
+    }
+    const height = Math.max(120, maxY + 20);
+    const stats = $("#triggerGraphStats");
+    if (stats) {
+      stats.textContent = `触发器 ${triggers.length} · 节点 ${Object.keys(calls).length} · 函数 ${functions.length} · 变量 ${variables.length}`;
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="${height}" viewBox="0 0 1040 ${height}"><rect width="1040" height="${height}" fill="#101820"/>${parts.join("")}</svg>`;
+  }
+
+  function bindTriggerGraph() {
+    const graph = $("#triggerGraph");
+    if (!graph) return;
+    graph.addEventListener("click", (ev) => {
+      const node = ev.target.closest("[data-graph-trigger]");
+      if (!node || !state.info) return;
+      const trigger = (state.info.triggers || []).find((t) => t.id === node.dataset.graphTrigger);
+      if (!trigger) return;
+      state.selectedTrigger = trigger;
+      state.selected = null;
+      const triggerTab = document.querySelector('.tabs button[data-tab="triggers"]');
+      if (triggerTab && !triggerTab.classList.contains("active")) triggerTab.click();
+      $$("#triggerList button").forEach((b) =>
+        b.classList.toggle("selected", b.dataset.trigger === trigger.id));
+      $("#triggerGraphDialog").classList.add("hidden");
+      updateInspector();
+      scheduleDraw();
+      toast(`已定位触发器 ${trigger.name || trigger.id}`);
+    });
+  }
+
+  function triggerOwnerName(id) {
+    const trigger = (state.info?.triggers || []).find((t) => t.id === id);
+    if (trigger) return `触发器:${trigger.name || trigger.id}`;
+    const fn = (state.info?.triggerFunctions || []).find((f) => f.id === id);
+    if (fn) return `函数:${fn.name || fn.id}`;
+    return id || "";
+  }
+
+  function renderTriggerLib() {
+    const vars = state.info?.triggerVariables || [];
+    const funcs = state.info?.triggerFunctions || [];
+    const triggers = state.info?.triggers || [];
+    const calls = state.info?.triggerCalls || [];
+    const varList = $("#triggerVarList");
+    if (varList) {
+      varList.innerHTML = vars.length ? vars.map((v) =>
+        `<div class="action-row"><span>${escapeHtml(v.name || v.id)} <span class="tag">${escapeHtml(v.type || "?")}</span>` +
+        `<span class="tag">${v.scope === "local" ? "局部@" + escapeHtml(triggerOwnerName(v.owner)) : "全局"}</span>` +
+        (v.initial ? ` <span class="muted">= ${escapeHtml(v.initial.value ?? v.initial.preset ?? v.initial.value_type ?? "?")}</span>` : "") +
+        `</span><button data-remove-var="${escapeHtml(v.id)}" title="删除变量">×</button></div>`).join("")
+        : '<span class="muted">暂无变量。</span>';
+      $$("#triggerVarList [data-remove-var]").forEach((btn) => {
+        btn.onclick = () => triggerAction({ action: "remove_variable", variable: btn.dataset.removeVar });
+      });
+    }
+    const funcList = $("#triggerFuncList");
+    if (funcList) {
+      funcList.innerHTML = funcs.length ? funcs.map((fn) =>
+        `<div class="action-row"><span>${escapeHtml(fn.name || fn.id)} <span class="tag">${fn.kind === "Action" ? "Action" : "Function/" + escapeHtml(fn.return_type || "void")}</span>` +
+        `<span class="muted"> (${escapeHtml((fn.parameters || []).map((p) => `${p.name}:${p.type}`).join(", ") || "无参数")})</span>` +
+        `<span class="muted"> 体 ${(fn.body || []).length} 调用</span></span>` +
+        `<button data-remove-func="${escapeHtml(fn.id)}" title="删除函数">×</button></div>`).join("")
+        : '<span class="muted">暂无自定义函数。</span>';
+      $$("#triggerFuncList [data-remove-func]").forEach((btn) => {
+        btn.onclick = () => triggerAction({ action: "remove_function", function: btn.dataset.removeFunc });
+      });
+    }
+    const ownerSelect = $("#newVarOwner");
+    if (ownerSelect) {
+      const current = ownerSelect.value;
+      const owners = [
+        ...triggers.map((t) => [t.id, `触发器：${t.name || t.id}`]),
+        ...funcs.map((f) => [f.id, `函数：${f.name || f.id}`]),
+      ];
+      ownerSelect.innerHTML = owners.map(([val, text]) =>
+        `<option value="${escapeHtml(val)}">${escapeHtml(text)}</option>`).join("") ||
+        `<option value="">（无触发器/函数）</option>`;
+      if (owners.some(([val]) => val === current)) ownerSelect.value = current;
+    }
+    const bodyBox = $("#newFuncBody");
+    if (bodyBox) {
+      bodyBox.innerHTML = calls.length ? calls.map((call) =>
+        `<label class="row"><input type="checkbox" value="${escapeHtml(call.id)}"> ` +
+        `${escapeHtml(call.name || call.id)} <span class="muted">(${escapeHtml(call.id)})</span></label>`).join("")
+        : '<span class="muted">暂无可用 FunctionCall。</span>';
+    }
+  }
+
+  function openTriggerLib() {
+    renderTriggerLib();
+    $("#triggerLibDialog").classList.remove("hidden");
+  }
+
+  async function addTriggerVariable() {
+    const payload = {
+      action: "add_variable",
+      name: $("#newVarName").value.trim(),
+      type: $("#newVarType").value,
+      scope: $("#newVarScope").value,
+      initial: $("#newVarInitial").value,
+    };
+    if (payload.scope === "local") payload.owner = $("#newVarOwner").value;
+    if (!payload.name) { toast("请输入变量名", true); return; }
+    await triggerAction(payload);
+    $("#newVarName").value = "";
+  }
+
+  async function addTriggerFunction() {
+    const kind = $("#newFuncKind").value;
+    const params = [];
+    for (const part of $("#newFuncParams").value.split(",")) {
+      const text = part.trim();
+      if (!text) continue;
+      if (!text.includes(":")) { toast(`参数格式应为 name:type，收到 ${text}`, true); return; }
+      const index = text.indexOf(":");
+      params.push({ name: text.slice(0, index).trim(), type: text.slice(index + 1).trim() });
+    }
+    const body = $$("#newFuncBody input[type=checkbox]:checked").map((node) => node.value);
+    const payload = {
+      action: "add_function",
+      name: $("#newFuncName").value.trim(),
+      kind,
+      return_type: kind === "Function" ? $("#newFuncReturn").value : "void",
+      return_value: $("#newFuncReturnValue").value,
+      parameters: params,
+      body,
+    };
+    if (!payload.name) { toast("请输入函数名", true); return; }
+    await triggerAction(payload);
+    $("#newFuncName").value = "";
+    $("#newFuncParams").value = "";
+    $("#newFuncReturnValue").value = "";
   }
 
   function updateInspector() {
     const el = $("#inspector");
     if (state.selectedTrigger) {
-      const tr = state.selectedTrigger;
+      const tr = (state.info?.triggers || []).find((t) => t.id === state.selectedTrigger.id) || state.selectedTrigger;
       const nameKeys = { events: "eventNames", conditions: "conditionNames", actions: "actionNames" };
       const named = (key) => (tr[nameKeys[key]] || tr[key] || []).join(", ") || "—";
       const rowHtml = (ids, names, kind) => (ids || []).map((id, index) => `
@@ -528,8 +938,14 @@
         </div>`).join("");
       const rows = (id, names, kind) => `<div class="action-rows">${rowHtml(id, names, kind) || '<span class="muted">无</span>'}</div>`;
       el.innerHTML = `<div class="tag">触发器</div>
-        ${field("名称", tr.name || tr.id)}
+        <div class="field"><span>名称（英文/数字，用于 Galaxy 符号）</span>
+          <div class="inline-edit">
+            <input id="triggerNameInput" value="${escapeHtml(tr.name || "")}">
+            <button id="triggerRenameBtn">改名</button>
+          </div>
+        </div>
         ${field("Id", tr.id)}
+        <div id="triggerModeInline" class="hint"></div>
         ${field("事件", named("events"))}
         <div class="field"><span>条件</span>${rows(tr.conditions, tr.conditionNames, "Condition")}</div>
         <div class="field"><span>动作</span>${rows(tr.actions, tr.actionNames, "Action")}</div>
@@ -538,54 +954,159 @@
             <option value="action">动作</option>
             <option value="condition">条件</option>
           </select>
-          <input id="addNodeSearch" placeholder="搜索原生函数名…">
+          <select id="addNodeSource">
+            <option value="native">原生函数</option>
+            <option value="custom">自定义函数（本地 FunctionDef）</option>
+          </select>
+          <input id="addNodeSearch" placeholder="搜索函数名…">
           <select id="addNodeFunc"></select>
           <div id="addNodeParams"></div>
         </div>
-        <div class="actions"><button id="addNodeBtn" class="accent">添加节点</button></div>
-        <div class="hint">支持无参/字面量参数节点；复杂表达式与自定义 FunctionDef 仍走 trigger-plan CLI。</div>`;
+        <div class="actions">
+          <button id="addNodeBtn" class="accent">添加节点</button>
+          <button id="triggerDeleteBtn" title="删除触发器">删除触发器</button>
+        </div>
+        <div class="hint">参数支持字面量、变量引用、触发器引用；自定义 Action/Function 在「变量/函数」中管理。</div>`;
       $$("[data-remove-node]").forEach((btn) => {
         btn.onclick = () => triggerAction({ action: "remove", trigger: tr.id,
           call: btn.dataset.removeNode, kind: btn.dataset.removeKind });
       });
+      $("#triggerRenameBtn").onclick = () => {
+        const name = $("#triggerNameInput").value.trim();
+        if (!name) { toast("触发器名称不能为空", true); return; }
+        triggerAction({ action: "rename_trigger", trigger: tr.id, name });
+      };
+      $("#triggerDeleteBtn").onclick = () => {
+        if (!confirm(`确定删除触发器 ${tr.name || tr.id} 及其未共享节点？`)) return;
+        triggerAction({ action: "remove_trigger", trigger: tr.id });
+      };
       const kindSelect = $("#addNodeKind");
+      const sourceSelect = $("#addNodeSource");
       const searchInput = $("#addNodeSearch");
       const funcSelect = $("#addNodeFunc");
       const paramsBox = $("#addNodeParams");
       const addBtn = $("#addNodeBtn");
+      const literalTypes = new Set(["int", "fixed", "float", "bool", "string", "text"]);
+      function compatibleCustomFunctions() {
+        const kind = kindSelect.value === "condition" ? "Condition" : "Action";
+        return (state.info?.triggerFunctions || []).filter((fn) => {
+          const returnType = fn.kind === "Action" ? "void" : fn.return_type;
+          return kind === "Condition" ? returnType === "bool" : returnType === "void";
+        });
+      }
+      function currentFnSpec() {
+        if (sourceSelect.value === "custom") {
+          const fn = (state.info?.triggerFunctions || []).find((f) => f.id === funcSelect.value);
+          if (!fn) return null;
+          return {
+            id: fn.id, name: fn.name || fn.id, source: "custom",
+            parameters: (fn.parameters || []).map((p) => ({
+              name: p.name || "param", type: p.type || "int",
+            })),
+          };
+        }
+        const fn = (state.nativeFunctions[kindSelect.value] || []).find((item) => item.name === funcSelect.value);
+        if (!fn) return null;
+        return {
+          name: fn.name, source: "native",
+          parameters: (fn.parameters || []).map((raw, index) => {
+            const parts = String(raw).split(" ");
+            return { type: parts[0], name: parts.slice(1).join(" ") || `参数${index + 1}` };
+          }),
+        };
+      }
+      function renderParamValue(row, index, type) {
+        const mode = row.querySelector(".param-mode").value;
+        const box = row.querySelector(".param-value");
+        if (mode === "variable") {
+          const candidates = (state.info?.triggerVariables || []).filter(
+            (v) => v.scope === "global" || v.owner === tr.id);
+          box.innerHTML = `<select class="nodeParamVariable" data-index="${index}">` +
+            (candidates.length
+              ? candidates.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name || v.id)} (${escapeHtml(v.type || "?")}${v.scope === "local" ? " 局部" : ""})</option>`).join("")
+              : '<option value="">（无可用变量，请先在「变量/函数」添加）</option>') + `</select>`;
+        } else if (mode === "trigger") {
+          box.innerHTML = `<select class="nodeParamTrigger" data-index="${index}">` +
+            (state.info?.triggers || []).map((t) =>
+              `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name || t.id)}</option>`).join("") + `</select>`;
+        } else {
+          box.innerHTML = `<input class="nodeParamInput" data-index="${index}" data-type="${escapeHtml(type)}" placeholder="字面量 (${escapeHtml(type)})">`;
+        }
+      }
       function renderParams() {
-        const functions = state.nativeFunctions[kindSelect.value] || [];
-        const fn = functions.find((item) => item.name === funcSelect.value);
-        if (!fn) { paramsBox.innerHTML = ""; return; }
-        const supported = new Set(["int", "fixed", "float", "bool", "string", "text"]);
-        paramsBox.innerHTML = (fn.parameters || []).map((param, index) => {
-          const type = String(param).split(" ")[0];
-          const name = String(param).split(" ").slice(1).join(" ") || `参数${index}`;
-          return `<label class="field"><span>${escapeHtml(name)} (${escapeHtml(type)})</span>
-            <input id="nodeParam${index}" type="text" data-type="${escapeHtml(type)}"></label>`;
-        }).join("") + (fn.parameters || []).some((p) => !supported.has(String(p).split(" ")[0])
-          ? '<div class="hint error">含当前 UI 不支持的参数类型，请用 CLI trigger-plan。</div>' : "");
+        const spec = currentFnSpec();
+        if (!spec) { paramsBox.innerHTML = ""; return; }
+        if (!(spec.parameters || []).length) {
+          paramsBox.innerHTML = '<div class="hint">该函数无参数。</div>';
+          return;
+        }
+        paramsBox.innerHTML = spec.parameters.map((param, index) =>
+          `<div class="param-row" data-param-index="${index}">
+             <span class="param-label">${escapeHtml(param.name)} (${escapeHtml(param.type)})${literalTypes.has(param.type) ? "" : " · 仅支持变量/触发器引用"}</span>
+             <select class="param-mode" data-index="${index}">
+               <option value="literal">字面量</option>
+               <option value="variable">变量引用</option>
+               <option value="trigger">触发器引用</option>
+             </select>
+             <div class="param-value" data-index="${index}"></div>
+           </div>`).join("");
+        $$("#addNodeParams .param-row").forEach((row, index) => {
+          row.querySelector(".param-mode").onchange = () =>
+            renderParamValue(row, index, spec.parameters[index].type);
+          renderParamValue(row, index, spec.parameters[index].type);
+        });
       }
       function renderFunctions() {
         const q = (searchInput.value || "").trim().toLowerCase();
-        const functions = (state.nativeFunctions[kindSelect.value] || []).filter(
-          (item) => !q || item.name.toLowerCase().includes(q));
-        funcSelect.innerHTML = functions.slice(0, 120).map((item) =>
-          `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}${item.parameters?.length ? " (" + escapeHtml(item.parameters.join(", ")) + ")" : ""}</option>`).join("");
+        if (sourceSelect.value === "custom") {
+          const functions = compatibleCustomFunctions().filter(
+            (fn) => !q || String(fn.name || "").toLowerCase().includes(q));
+          funcSelect.innerHTML = functions.map((fn) =>
+            `<option value="${escapeHtml(fn.id)}">${escapeHtml(fn.name || fn.id)}${fn.parameters?.length ? " (" + escapeHtml(fn.parameters.map((p) => `${p.name}:${p.type}`).join(", ")) + ")" : ""}</option>`).join("");
+        } else {
+          const functions = (state.nativeFunctions[kindSelect.value] || []).filter(
+            (item) => !q || item.name.toLowerCase().includes(q));
+          funcSelect.innerHTML = functions.slice(0, 120).map((item) =>
+            `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}${item.parameters?.length ? " (" + escapeHtml(item.parameters.join(", ")) + ")" : ""}</option>`).join("");
+        }
         renderParams();
       }
       kindSelect.onchange = renderFunctions;
+      sourceSelect.onchange = renderFunctions;
       searchInput.oninput = renderFunctions;
       funcSelect.onchange = renderParams;
       renderFunctions();
       addBtn.onclick = () => {
         const kind = kindSelect.value === "condition" ? "Condition" : "Action";
-        const fn = funcSelect.value;
-        if (!fn) return;
-        const parameters = Array.from(document.querySelectorAll("[id^=nodeParam]"))
-          .map((node) => node.value);
-        triggerAction({ action: "add", trigger: tr.id, kind, function: fn, parameters });
+        const spec = currentFnSpec();
+        if (!spec) { toast("请选择函数", true); return; }
+        const parameters = [];
+        const parameterExpressions = [];
+        for (const row of $$("#addNodeParams .param-row")) {
+          const mode = row.querySelector(".param-mode").value;
+          if (mode === "variable") {
+            const node = row.querySelector(".nodeParamVariable");
+            if (!node || !node.value) { toast("请选择变量（或先添加变量）", true); return; }
+            parameters.push("");
+            parameterExpressions.push({ kind: "variable", id: node.value });
+          } else if (mode === "trigger") {
+            const node = row.querySelector(".nodeParamTrigger");
+            if (!node || !node.value) { toast("请选择触发器", true); return; }
+            parameters.push("");
+            parameterExpressions.push({ kind: "trigger", id: node.value });
+          } else {
+            const node = row.querySelector(".nodeParamInput");
+            parameters.push(node ? node.value : "");
+            parameterExpressions.push(null);
+          }
+        }
+        triggerAction({
+          action: "add", trigger: tr.id, kind, source: spec.source,
+          function: spec.source === "custom" ? spec.id : spec.name,
+          parameters, parameterExpressions,
+        });
       };
+      updateTriggerMode();
       return;
     }
     if (state.selected?.kind === "Region") {
@@ -697,8 +1218,49 @@
     updateObjectList();
     updateTriggers();
     updateInspector();
+    updateTriggerMode();
     loadPreview(info.previewUrl);
     scheduleDraw();
+  }
+
+  function updateTriggerMode() {
+    const select = $("#triggerMapScriptMode");
+    const hint = $("#triggerModeHint");
+    const inline = $("#triggerModeInline");
+    if (!select) return;
+    const info = state.info;
+    if (!info) {
+      if (hint) { hint.textContent = ""; hint.className = "hint"; }
+      if (inline) inline.textContent = "";
+      return;
+    }
+    if (state.triggerModeSession !== info.session) {
+      state.triggerModeSession = info.session;
+      select.value = info.mapScriptCustom ? "xml-only" : "regenerate";
+    }
+    const custom = !!info.mapScriptCustom;
+    const value = select.value;
+    if (hint) {
+      if (custom) {
+        hint.className = value === "regenerate" ? "hint error" : "hint";
+        hint.textContent = value === "overwrite"
+          ? "将覆盖自定义 MapScript.galaxy 并按触发器重新生成（可从历史撤销；原图不变）。"
+          : value === "xml-only"
+            ? "检测到自定义 MapScript.galaxy：当前只修改 Triggers/TriggerStrings XML，不重生成 MapScript；游戏仍运行原自定义脚本。"
+            : "当前 MapScript 是自定义脚本，此模式会被拒绝；请选择「仅修改触发器 XML」或「覆盖并重生成」。";
+      } else {
+        hint.className = "hint";
+        hint.textContent = value === "xml-only"
+          ? "仅修改触发器 XML，不重生成 MapScript（需自行维护脚本）。"
+          : value === "overwrite"
+            ? "按触发器重新生成并覆盖 MapScript（普通地图通常无需选此模式）。"
+            : "触发器改动后自动重新生成 MapScript.galaxy。";
+      }
+    }
+    if (inline) {
+      const label = select.options[select.selectedIndex]?.text || value;
+      inline.textContent = `MapScript 模式：${label}${custom ? " · 检测到自定义 MapScript" : ""}`;
+    }
   }
 
   async function refreshInfo() {
@@ -707,6 +1269,58 @@
       setInfo(info);
     } catch (e) {
       $("#empty").classList.remove("hidden");
+    }
+  }
+
+  function hideSyncBanner() {
+    state.sync.bannerEvent = null;
+    $("#syncBanner").classList.add("hidden");
+  }
+
+  function showSyncBanner(event) {
+    state.sync.bannerEvent = event;
+    $("#syncBannerText").textContent = event.message || "检测到外部更新";
+    $("#syncReloadBtn").classList.toggle("hidden", event.status !== "pending");
+    $("#syncOpenBtn").classList.toggle("hidden", event.status !== "available");
+    $("#syncBanner").classList.remove("hidden");
+  }
+
+  async function pollSync() {
+    if (state.sync.busy) return;
+    state.sync.busy = true;
+    try {
+      const data = await api("/api/sync", undefined, "GET");
+      const events = data.events || [];
+      const latest = events[events.length - 1];
+      let needRefresh = false;
+      if (latest && latest.id !== state.sync.lastEventId) {
+        state.sync.lastEventId = latest.id;
+        localStorage.setItem("sc2ve-last-event", latest.id);
+        if (latest.status === "applied") {
+          hideSyncBanner();
+          toast(latest.message || "已同步外部更新");
+          needRefresh = true;
+        } else if (latest.status === "pending") {
+          showSyncBanner(latest);
+          toast(latest.message || "外部有更新，等待确认", true);
+        } else if (latest.status === "available") {
+          showSyncBanner(latest);
+          toast(latest.message || "MCP 有新地图", false);
+        }
+      }
+      if (data.reloaded) needRefresh = true;
+      if (!state.sync.mutation && state.info && data.session
+          && data.session === state.info.session
+          && data.revision && data.revision !== state.info.revision) {
+        needRefresh = true;
+      } else if (state.sync.mutation) {
+        needRefresh = false;
+      }
+      if (needRefresh) await refreshInfo();
+    } catch (e) {
+      /* 服务暂时不可用则继续轮询 */
+    } finally {
+      state.sync.busy = false;
     }
   }
 
@@ -1022,25 +1636,486 @@
   }
 
   async function triggerAction(payload) {
+    const labels = {
+      add: "节点已添加", remove: "节点已删除",
+      add_trigger: "触发器已新建", rename_trigger: "触发器已改名",
+      remove_trigger: "触发器已删除", add_variable: "变量已添加",
+      remove_variable: "变量已删除", add_function: "自定义函数已添加",
+      remove_function: "自定义函数已删除",
+    };
+    state.sync.mutation = true;
+    const modeSelect = $("#triggerMapScriptMode");
+    const mapScriptMode = payload.mapScriptMode || (modeSelect ? modeSelect.value : "regenerate");
+    const request = { ...payload, mapScriptMode };
     try {
-      const info = await api("/api/trigger/action", payload);
+      const previousId = payload.trigger || state.selectedTrigger?.id || "";
+      const info = await api("/api/trigger/action", request);
       setInfo(info);
-      state.selectedTrigger = (info.triggers || []).find((t) => t.id === payload.trigger) || null;
+      if (payload.action === "add_trigger") {
+        state.selectedTrigger = (info.triggers || []).find((t) => t.name === payload.name) || null;
+      } else if (payload.action === "remove_trigger") {
+        state.selectedTrigger = null;
+      } else {
+        state.selectedTrigger = (info.triggers || []).find((t) => t.id === previousId) || null;
+      }
       updateInspector();
-      toast(payload.action === "add" ? "动作已添加" : "动作已删除");
+      if (payload.action === "add_trigger" && state.selectedTrigger) {
+        $$("#triggerList button").forEach((b) =>
+          b.classList.toggle("selected", b.dataset.trigger === state.selectedTrigger.id));
+      }
+      if (!$("#triggerGraphDialog").classList.contains("hidden")) renderTriggerGraph();
+      if (!$("#triggerLibDialog").classList.contains("hidden")) renderTriggerLib();
+      let message = labels[payload.action] || "触发器已更新";
+      if (mapScriptMode === "xml-only") message += "（仅触发器 XML，未重生成 MapScript）";
+      else if (mapScriptMode === "overwrite") message += "（已覆盖并重生成 MapScript）";
+      toast(message);
     } catch (e) { toast(e.message, true); }
+    finally { state.sync.mutation = false; }
   }
 
   async function loadNativeFunctions() {
     try {
-      const [actions, conditions] = await Promise.all([
+      const [actions, conditions, events] = await Promise.all([
         api("/api/native/search?kind=action&limit=1200", undefined, "GET"),
         api("/api/native/search?kind=condition&limit=1200", undefined, "GET"),
+        api("/api/native/search?kind=event&limit=500", undefined, "GET"),
       ]);
       state.nativeFunctions = {
         action: actions.functions || [], condition: conditions.functions || [],
+        event: events.functions || [],
       };
-    } catch (e) { state.nativeFunctions = { action: [], condition: [] }; }
+    } catch (e) { state.nativeFunctions = { action: [], condition: [], event: [] }; }
+    populateTriggerEvents();
+  }
+
+  function populateTriggerEvents() {
+    const select = $("#newTriggerEvent");
+    if (!select) return;
+    const current = select.value;
+    const events = (state.nativeFunctions.event || []).filter(
+      (item) => !(item.parameters || []).length);
+    const preferred = events.some((item) => item.name === "TriggerAddEventMapInit")
+      ? "TriggerAddEventMapInit" : (events[0]?.name || "");
+    select.innerHTML = `<option value="">无事件</option>` + events.map((item) =>
+      `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}</option>`).join("");
+    select.value = current && events.some((item) => item.name === current) ? current : preferred;
+  }
+
+  // ---------- GameData Catalog / Assets panel ----------
+  function switchDataTab(tab) {
+    state.data.tab = tab;
+    $$("[data-datatab]").forEach((btn) =>
+      btn.classList.toggle("active", btn.dataset.datatab === tab));
+    $("#dataCatalogPanel").classList.toggle("hidden", tab !== "catalog");
+    $("#dataAssetsPanel").classList.toggle("hidden", tab !== "assets");
+  }
+
+  function updateDataStats() {
+    const stats = $("#dataStats");
+    if (!stats) return;
+    stats.textContent = `Catalog ${state.data.catalogs.length} 文件 · 记录 ${state.data.records.length} · 资产 ${state.data.assets.length}`;
+  }
+
+  async function refreshData() {
+    try {
+      const data = await api("/api/data", undefined, "GET");
+      state.data.catalogs = data.catalogs || [];
+      state.data.records = data.records || [];
+      const filter = $("#dataCatalogFilter");
+      const current = state.data.selectedCatalog || "";
+      filter.innerHTML = `<option value="">全部 Catalog (${state.data.records.length})</option>` +
+        state.data.catalogs.map((item) =>
+          `<option value="${escapeHtml(item.member)}">${escapeHtml(item.filename)} (${item.count})</option>`).join("");
+      filter.value = state.data.catalogs.some((item) => item.member === current) ? current : "";
+      state.data.selectedCatalog = filter.value;
+      renderDataRecordList();
+      const selected = state.data.selectedRecord;
+      if (selected && state.data.records.some((r) =>
+        r.member === selected.member && r.tag === selected.tag && r.id === selected.id)) {
+        await loadDataRecord(selected, true);
+      } else if (!selected && state.data.filteredRecords.length) {
+        await loadDataRecord(state.data.filteredRecords[0], true);
+      } else if (!selected) {
+        state.data.detail = null;
+        renderDataDetail();
+      }
+      updateDataStats();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  function renderDataRecordList() {
+    const query = (state.data.recordQuery || "").trim().toLowerCase();
+    const catalog = state.data.selectedCatalog;
+    const filtered = state.data.records.filter((item) => {
+      if (catalog && item.member !== catalog) return false;
+      if (!query) return true;
+      return [item.id, item.tag, item.parent, item.filename, item.member]
+        .some((value) => String(value || "").toLowerCase().includes(query));
+    });
+    state.data.filteredRecords = filtered;
+    const list = $("#dataRecordList");
+    if (!filtered.length) {
+      list.innerHTML = state.data.records.length ? "没有匹配的记录。" : "地图内没有 GameData Catalog 记录。";
+      return;
+    }
+    const selected = state.data.selectedRecord;
+    const shown = filtered.slice(0, 400);
+    list.innerHTML = shown.map((item, index) => {
+      const isSelected = selected && selected.member === item.member
+        && selected.tag === item.tag && selected.id === item.id;
+      return `<button data-data-record="${index}" class="${isSelected ? "selected" : ""}">
+        <span>${escapeHtml(item.tag)}:${escapeHtml(item.id)}</span>
+        <span class="tag">${escapeHtml(item.filename.replace(/\.xml$/i, ""))}</span>
+      </button>`;
+    }).join("") + (filtered.length > shown.length
+      ? `<div class="muted">仅显示前 400 条（共 ${filtered.length} 条），请用搜索缩小范围。</div>` : "");
+    $$("#dataRecordList [data-data-record]").forEach((btn) => {
+      btn.onclick = () => {
+        const item = shown[Number(btn.dataset.dataRecord)];
+        if (item) loadDataRecord(item);
+      };
+    });
+  }
+
+  async function loadDataRecord(record, silent = false) {
+    try {
+      const query = new URLSearchParams({ member: record.member, tag: record.tag, id: record.id });
+      const detail = await api(`/api/data/record?${query.toString()}`, undefined, "GET");
+      state.data.selectedRecord = { member: detail.member, tag: detail.tag, id: detail.id };
+      state.data.detail = detail;
+      renderDataDetail();
+      renderDataRecordList();
+      if (!$("#dataNewTag").value.trim()) $("#dataNewTag").value = detail.tag;
+    } catch (e) {
+      if (!silent) toast(e.message, true);
+    }
+  }
+
+  function renderDataDetail() {
+    const detail = state.data.detail;
+    const header = $("#dataRecordHeader");
+    const actions = $("#dataRecordActions");
+    const fieldsBox = $("#dataFields");
+    const parentSelect = $("#dataFieldParent");
+    if (!detail) {
+      header.textContent = "选择左侧记录查看字段。";
+      actions.innerHTML = "";
+      fieldsBox.innerHTML = "";
+      if (parentSelect) parentSelect.innerHTML = "";
+      return;
+    }
+    header.innerHTML = `<div><strong>${escapeHtml(detail.tag)}:${escapeHtml(detail.id)}</strong></div>
+      <div class="muted">${escapeHtml(detail.member)}${detail.parent ? " · parent=" + escapeHtml(detail.parent) : ""}</div>`;
+    actions.innerHTML = `<input id="dataCloneId" placeholder="克隆后的新 ID">
+      <button id="dataCloneBtn">克隆记录</button>
+      <button id="dataDeleteRecordBtn">删除记录</button>`;
+    $("#dataCloneBtn").onclick = async () => {
+      const newId = $("#dataCloneId").value.trim();
+      if (!newId) { toast("请输入克隆后的新 ID", true); return; }
+      const info = await dataEdit({ action: "clone_record", member: detail.member,
+        tag: detail.tag, id: detail.id, new_id: newId });
+      if (!info) return;
+      state.data.selectedRecord = { member: detail.member, tag: detail.tag, id: newId };
+      await refreshData();
+      toast(`已克隆为 ${newId}`);
+    };
+    $("#dataDeleteRecordBtn").onclick = async () => {
+      if (!confirm(`确定删除记录 ${detail.tag}:${detail.id}？`)) return;
+      const info = await dataEdit({ action: "remove_record", member: detail.member,
+        tag: detail.tag, id: detail.id });
+      if (!info) return;
+      state.data.selectedRecord = null;
+      state.data.detail = null;
+      await refreshData();
+      renderDataDetail();
+      toast("记录已删除");
+    };
+    const fields = detail.fields || [];
+    fieldsBox.innerHTML = fields.map((field, index) =>
+      `<div class="data-field-row">
+        <span class="field-name" title="${escapeHtml(field.label)}">${escapeHtml(field.label)}${field.valueAttr === "#text" ? " · 文本" : ""}</span>
+        <input data-field-input="${index}" value="${escapeHtml(field.value ?? "")}">
+        <button data-field-save="${index}">保存</button>
+        <button data-field-del="${index}" title="删除字段">×</button>
+      </div>`).join("") || '<span class="muted">该记录没有子字段。</span>';
+    $$("[data-field-save]").forEach((btn) => {
+      btn.onclick = async () => {
+        const index = Number(btn.dataset.fieldSave);
+        const field = fields[index];
+        const input = document.querySelector(`[data-field-input="${index}"]`);
+        const info = await dataEdit({ action: "set_field", member: detail.member,
+          tag: detail.tag, id: detail.id, path: field.path,
+          attr: field.valueAttr, value: input ? input.value : "" });
+        if (!info) return;
+        await loadDataRecord(state.data.selectedRecord, true);
+        toast("字段已保存");
+      };
+    });
+    $$("[data-field-del]").forEach((btn) => {
+      btn.onclick = async () => {
+        const field = fields[Number(btn.dataset.fieldDel)];
+        if (!confirm(`确定删除字段 ${field.label}？`)) return;
+        const info = await dataEdit({ action: "remove_field", member: detail.member,
+          tag: detail.tag, id: detail.id, path: field.path });
+        if (!info) return;
+        await loadDataRecord(state.data.selectedRecord, true);
+        toast("字段已删除");
+      };
+    });
+    const parents = detail.parents || [{ path: [], label: "记录根" }];
+    parentSelect.innerHTML = parents.map((item, index) =>
+      `<option value="${index}">${escapeHtml(item.label)}</option>`).join("");
+  }
+
+  async function dataEdit(payload) {
+    state.sync.mutation = true;
+    try {
+      const info = await api("/api/data/edit", payload);
+      setInfo(info);
+      return info;
+    } catch (e) { toast(e.message, true); return null; }
+    finally { state.sync.mutation = false; }
+  }
+
+  async function addDataRecord() {
+    const member = state.data.selectedCatalog || state.data.detail?.member || "";
+    if (!member) { toast("请先选择左侧 Catalog 文件", true); return; }
+    const recordTag = $("#dataNewTag").value.trim() || state.data.detail?.tag || "";
+    const id = $("#dataNewId").value.trim();
+    const parent = $("#dataNewParent").value.trim();
+    if (!recordTag || !id) { toast("请填写记录 Tag 和 ID", true); return; }
+    const info = await dataEdit({ action: "add_record", member, recordTag, id,
+      parent: parent || undefined });
+    if (!info) return;
+    state.data.selectedRecord = { member, tag: recordTag, id };
+    state.data.selectedCatalog = member;
+    await refreshData();
+    $("#dataNewId").value = "";
+    $("#dataNewParent").value = "";
+    toast(`已新建记录 ${recordTag}:${id}`);
+  }
+
+  async function addDataField() {
+    const detail = state.data.detail;
+    if (!detail) { toast("请先选择记录", true); return; }
+    const fieldTag = $("#dataFieldTag").value.trim();
+    const value = $("#dataFieldValue").value;
+    const index = $("#dataFieldIndex").value.trim();
+    const attr = $("#dataFieldAttr").value.trim() || "value";
+    if (!fieldTag) { toast("请填写字段 Tag", true); return; }
+    const parentIndex = Number($("#dataFieldParent").value || 0);
+    const parent = (detail.parents || [{ path: [] }])[parentIndex] || { path: [] };
+    const info = await dataEdit({ action: "add_field", member: detail.member,
+      tag: detail.tag, id: detail.id, parentPath: parent.path,
+      fieldTag, index: index || undefined, attr, value });
+    if (!info) return;
+    await loadDataRecord(state.data.selectedRecord, true);
+    $("#dataFieldTag").value = "";
+    $("#dataFieldIndex").value = "";
+    $("#dataFieldValue").value = "";
+    toast("字段已添加");
+  }
+
+  async function loadDataRaw() {
+    const member = $("#dataCatalogFilter").value || state.data.detail?.member
+      || state.data.selectedCatalog || "";
+    if (!member) { toast("请先选择 Catalog 文件", true); return; }
+    try {
+      const query = new URLSearchParams({ member });
+      const raw = await api(`/api/data/raw?${query.toString()}`, undefined, "GET");
+      $("#dataRawXml").value = raw.text || "";
+      toast(`已加载 ${raw.member}`);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function saveDataRaw() {
+    const member = $("#dataCatalogFilter").value || state.data.detail?.member
+      || state.data.selectedCatalog || "";
+    if (!member) { toast("请先选择 Catalog 文件", true); return; }
+    const text = $("#dataRawXml").value;
+    const info = await dataEdit({ action: "replace_xml", member, text });
+    if (!info) return;
+    state.data.selectedRecord = null;
+    state.data.detail = null;
+    await refreshData();
+    toast("Catalog XML 已保存");
+  }
+
+  async function refreshAssets() {
+    try {
+      const data = await api("/api/assets", undefined, "GET");
+      state.data.assets = data.assets || [];
+      if (state.data.selectedAsset && !state.data.assets.some(
+        (item) => item.name === state.data.selectedAsset)) {
+        state.data.selectedAsset = null;
+      }
+      renderAssetList();
+      renderAssetDetail();
+      updateDataStats();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  function renderAssetList() {
+    const list = $("#assetList");
+    const assets = state.data.assets || [];
+    if (!assets.length) {
+      list.innerHTML = '<span class="muted">地图内暂无 Assets\\ 资产；可从上方导入或生成提示音。</span>';
+      return;
+    }
+    list.innerHTML = assets.map((item) => {
+      const selected = state.data.selectedAsset === item.name;
+      const kb = (item.size / 1024).toFixed(1);
+      return `<button data-asset="${escapeHtml(item.name)}" class="${selected ? "selected" : ""}">
+        <span title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
+        <span class="tag">${escapeHtml(item.kind)} · ${kb}KB${item.refCount ? " · 引用" + item.refCount : ""}</span>
+      </button>`;
+    }).join("");
+    $$("#assetList [data-asset]").forEach((btn) => {
+      btn.onclick = () => selectAsset(btn.dataset.asset);
+    });
+  }
+
+  function selectAsset(name) {
+    state.data.selectedAsset = name;
+    renderAssetList();
+    renderAssetDetail();
+  }
+
+  function renderAssetDetail() {
+    const asset = (state.data.assets || []).find((item) => item.name === state.data.selectedAsset);
+    const header = $("#assetHeader");
+    const preview = $("#assetPreview");
+    const refs = $("#assetRefs");
+    if (!asset) {
+      header.textContent = "选择左侧资产预览。";
+      preview.innerHTML = "";
+      refs.textContent = "";
+      $("#assetRenameInput").value = "";
+      return;
+    }
+    header.innerHTML = `<div><strong>${escapeHtml(asset.name)}</strong></div>
+      <div class="muted">${asset.size} 字节 · ${escapeHtml(asset.kind)} · sha=${escapeHtml(asset.sha256)}</div>`;
+    const encoded = encodeURIComponent(asset.name);
+    const stamp = Date.now();
+    if (asset.kind === "image") {
+      preview.innerHTML = `<img src="/api/asset/preview?name=${encoded}&t=${stamp}" alt="${escapeHtml(asset.filename)}">`;
+    } else if (asset.kind === "audio") {
+      preview.innerHTML = `<audio controls src="/api/asset/raw?name=${encoded}&t=${stamp}"></audio>`;
+    } else if (asset.kind === "model") {
+      preview.innerHTML = '<div class="muted">模型文件（.m3）不支持网页预览；可在原生编辑器或游戏中查看。</div>';
+    } else {
+      preview.innerHTML = '<div class="muted">二进制资产，无网页预览。</div>';
+    }
+    if ((asset.refs || []).length) {
+      refs.innerHTML = "被引用：" + asset.refs.map((ref) =>
+        `<span class="tag">${escapeHtml(String(ref.member).split(/[\\/]/).pop())}:${escapeHtml(ref.id || ref.tag)}</span>`).join(" ");
+    } else {
+      refs.textContent = "未被本地 Catalog / Preload 引用（可能是外部依赖或尚未接线）。";
+    }
+    $("#assetRenameInput").value = asset.name;
+  }
+
+  async function assetAction(payload) {
+    state.sync.mutation = true;
+    try {
+      const info = await api("/api/asset/action", payload);
+      setInfo(info);
+      return info;
+    } catch (e) { toast(e.message, true); return null; }
+    finally { state.sync.mutation = false; }
+  }
+
+  function bindAssetFileInput() {
+    const input = $("#assetFile");
+    if (!input) return;
+    input.onchange = () => {
+      const file = input.files && input.files[0];
+      if (!file) { state.data.pendingFile = null; return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || "");
+        const base64 = result.includes(",") ? result.slice(result.indexOf(",") + 1) : result;
+        state.data.pendingFile = { name: file.name, base64 };
+        if (!$("#assetImportName").value.trim()) {
+          const ext = (file.name.split(".").pop() || "").toLowerCase();
+          const dir = ["m3"].includes(ext) ? "Models"
+            : ["wav", "ogg", "mp3"].includes(ext) ? "Sounds" : "Textures";
+          $("#assetImportName").value = `Assets\\${dir}\\${file.name}`;
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+  }
+
+  async function importAssetFromPanel() {
+    const name = $("#assetImportName").value.trim().replace(/\//g, "\\");
+    if (!name) { toast("请填写目标资产路径", true); return; }
+    if (!state.data.pendingFile || !state.data.pendingFile.base64) {
+      toast("请先选择本地文件", true); return;
+    }
+    const overwrite = $("#assetOverwrite").checked;
+    const info = await assetAction({ action: "import", name,
+      data_base64: state.data.pendingFile.base64, overwrite });
+    if (!info) return;
+    state.data.selectedAsset = name;
+    await refreshAssets();
+    selectAsset(state.data.assets.find(
+      (item) => item.name.toLowerCase() === name.toLowerCase())?.name || name);
+    toast(`已导入 ${name}`);
+  }
+
+  async function generateAssetWav() {
+    let name = $("#assetImportName").value.trim().replace(/\//g, "\\");
+    if (!/\.wav$/i.test(name)) name = "Assets\\Sounds\\beep.wav";
+    const info = await assetAction({ action: "generate_wav", name, overwrite: true });
+    if (!info) return;
+    state.data.selectedAsset = name;
+    await refreshAssets();
+    selectAsset(state.data.assets.find((item) => item.name.toLowerCase() === name.toLowerCase())?.name || name);
+    toast(`已生成提示音 ${name}`);
+  }
+
+  async function renameSelectedAsset() {
+    const oldName = state.data.selectedAsset;
+    if (!oldName) { toast("请先选择资产", true); return; }
+    const newName = $("#assetRenameInput").value.trim().replace(/\//g, "\\");
+    if (!newName || newName === oldName) { toast("请输入新的资产路径", true); return; }
+    const updateRefs = $("#assetUpdateRefs") ? $("#assetUpdateRefs").checked : true;
+    const info = await assetAction({ action: "rename", name: oldName, newName, updateRefs });
+    if (!info) return;
+    state.data.selectedAsset = newName;
+    await refreshAssets();
+    selectAsset(state.data.assets.find((item) => item.name.toLowerCase() === newName.toLowerCase())?.name || newName);
+    const entries = info.history?.entries || [];
+    const label = entries.length ? entries[entries.length - 1].label : "";
+    toast(label || (updateRefs ? `已重命名并同步引用 ${newName}` : `已重命名为 ${newName}`));
+  }
+
+  async function deleteSelectedAsset() {
+    const name = state.data.selectedAsset;
+    if (!name) { toast("请先选择资产", true); return; }
+    const asset = (state.data.assets || []).find((item) => item.name === name);
+    const refs = asset?.refs || [];
+    let force = false;
+    if (refs.length) {
+      const detail = refs.slice(0, 8).map((ref) =>
+        `${String(ref.member).split(/[\\/]/).pop()}:${ref.id || ref.tag}`).join("\n");
+      if (!confirm(`资产仍被 ${refs.length} 处引用：\n${detail}\n\n关联引用不会自动删除，删除后这些引用将失效。确定强制删除？`)) return;
+      force = true;
+    } else if (!confirm(`确定删除资产 ${name}？`)) return;
+    const info = await assetAction({ action: "delete", name, force });
+    if (!info) return;
+    state.data.selectedAsset = null;
+    await refreshAssets();
+    toast(refs.length ? `已强制删除资产（${refs.length} 处引用未清理）` : "资产已删除");
+  }
+
+  async function openData() {
+    state.data.tab = "catalog";
+    $("#dataDialog").classList.remove("hidden");
+    switchDataTab("catalog");
+    await refreshData();
+    await refreshAssets();
   }
 
   function openProps() {
@@ -1083,13 +2158,100 @@
     });
     const triggerGraphBtn = $("#triggerGraphBtn");
     if (triggerGraphBtn) triggerGraphBtn.onclick = () => {
+      state.triggerGraphQuery = "";
+      const search = $("#triggerGraphSearch");
+      if (search) search.value = "";
       $("#triggerGraph").innerHTML = renderTriggerGraph();
       $("#triggerGraphDialog").classList.remove("hidden");
+    };
+    const triggerGraphSearch = $("#triggerGraphSearch");
+    if (triggerGraphSearch) triggerGraphSearch.oninput = () => {
+      state.triggerGraphQuery = triggerGraphSearch.value;
+      $("#triggerGraph").innerHTML = renderTriggerGraph();
+    };
+    bindTriggerGraph();
+    const triggerLibBtn = $("#triggerLibBtn");
+    if (triggerLibBtn) triggerLibBtn.onclick = openTriggerLib;
+    const triggerMapScriptMode = $("#triggerMapScriptMode");
+    if (triggerMapScriptMode) triggerMapScriptMode.onchange = updateTriggerMode;
+    const newTriggerBtn = $("#newTriggerBtn");
+    if (newTriggerBtn) newTriggerBtn.onclick = () => {
+      const name = $("#newTriggerName").value.trim();
+      if (!name) { toast("请输入新触发器名称", true); return; }
+      const event = $("#newTriggerEvent").value;
+      triggerAction({ action: "add_trigger", name, event: event || undefined });
+      $("#newTriggerName").value = "";
+    };
+    const newVarBtn = $("#newVarBtn");
+    if (newVarBtn) newVarBtn.onclick = addTriggerVariable;
+    const newVarScope = $("#newVarScope");
+    if (newVarScope) newVarScope.onchange = () => {
+      const owner = $("#newVarOwner");
+      if (owner) owner.disabled = newVarScope.value !== "local";
+    };
+    const newFuncBtn = $("#newFuncBtn");
+    if (newFuncBtn) newFuncBtn.onclick = addTriggerFunction;
+    const newFuncKind = $("#newFuncKind");
+    if (newFuncKind) newFuncKind.onchange = () => {
+      const ret = $("#newFuncReturn");
+      if (ret) {
+        ret.disabled = newFuncKind.value !== "Function";
+        if (ret.disabled) ret.value = "void";
+      }
+      const retVal = $("#newFuncReturnValue");
+      if (retVal) retVal.disabled = newFuncKind.value !== "Function" || $("#newFuncReturn").value === "void";
+    };
+    const newFuncReturn = $("#newFuncReturn");
+    if (newFuncReturn) newFuncReturn.onchange = () => {
+      const retVal = $("#newFuncReturnValue");
+      if (retVal) retVal.disabled = newFuncKind.value !== "Function" || newFuncReturn.value === "void";
     };
     const triggerSearch = $("#triggerSearch");
     if (triggerSearch) triggerSearch.oninput = () => { state.triggerQuery = triggerSearch.value; updateTriggers(); };
     const objectSearch = $("#objectSearch");
     if (objectSearch) objectSearch.oninput = () => { state.objectQuery = objectSearch.value; updateObjectList(); };
+    $("#logicBtn").onclick = openLogic;
+    $("#dataBtn").onclick = openData;
+    $$("[data-datatab]").forEach((btn) => {
+      btn.onclick = () => switchDataTab(btn.dataset.datatab);
+    });
+    $("#dataCatalogFilter").onchange = () => {
+      state.data.selectedCatalog = $("#dataCatalogFilter").value;
+      state.data.selectedRecord = null;
+      state.data.detail = null;
+      renderDataDetail();
+      renderDataRecordList();
+      const first = state.data.filteredRecords[0];
+      if (first) {
+        $("#dataNewTag").value = first.tag;
+        loadDataRecord(first, true);
+      }
+    };
+    $("#dataRecordSearch").oninput = () => {
+      state.data.recordQuery = $("#dataRecordSearch").value;
+      renderDataRecordList();
+    };
+    $("#dataAddRecordBtn").onclick = addDataRecord;
+    $("#dataAddFieldBtn").onclick = addDataField;
+    $("#dataRawLoadBtn").onclick = loadDataRaw;
+    $("#dataRawSaveBtn").onclick = saveDataRaw;
+    $("#assetImportBtn").onclick = importAssetFromPanel;
+    $("#assetWavBtn").onclick = generateAssetWav;
+    $("#assetRenameBtn").onclick = renameSelectedAsset;
+    $("#assetDeleteBtn").onclick = deleteSelectedAsset;
+    bindAssetFileInput();
+    $("#logicSearch").oninput = () => {
+      state.logicQuery = $("#logicSearch").value;
+      $("#logicGraph").innerHTML = renderLogicGraph();
+    };
+    bindLogicGraph();
+    $("#nativeBtn").onclick = openNative;
+    $("#nativeOpenBtn").onclick = startNative;
+    $("#nativeCloseBtn").onclick = closeNative;
+    $("#nativeReloadBtn").onclick = reloadNative;
+    $("#nativeRefreshBtn").onclick = refreshNative;
+    const nativeCloseX = document.querySelector('[data-close="nativeDialog"]');
+    if (nativeCloseX) nativeCloseX.addEventListener("click", stopNativePoll);
     $("#uiBtn").onclick = async () => {
       try {
         const data = await api("/api/ui", undefined, "GET");
@@ -1255,6 +2417,20 @@
       $("#verifyDialog").classList.remove("hidden");
     };
     $("#verifyConfirm").onclick = startVerify;
+    $("#syncReloadBtn").onclick = async () => {
+      try {
+        const info = await api("/api/reload", { force: true });
+        setInfo(info);
+        hideSyncBanner();
+        toast("已重载外部版本（可撤销找回编辑）");
+      } catch (e) { toast(e.message, true); }
+    };
+    $("#syncOpenBtn").onclick = async () => {
+      const ev = state.sync.bannerEvent;
+      hideSyncBanner();
+      if (ev?.path) await openMap(ev.path);
+    };
+    $("#syncDismissBtn").onclick = hideSyncBanner;
     $("#themeBtn").onclick = () => {
       state.theme = state.theme === "dark" ? "light" : "dark";
       localStorage.setItem("sc2ve-theme", state.theme);
@@ -1338,6 +2514,9 @@
   const COMMANDS = [
     { label: "AI 生成 Mod（自然语言）", shortcut: "", run: () => $("#aiBtn").click() },
     { label: "游戏内 UI 设计", shortcut: "", run: () => $("#uiBtn").click() },
+    { label: "单位/技能逻辑图", shortcut: "", run: () => $("#logicBtn").click() },
+    { label: "数据/资产面板（GameData / Assets）", shortcut: "", run: () => $("#dataBtn").click() },
+    { label: "原生编辑器画面", shortcut: "", run: () => $("#nativeBtn").click() },
     { label: "新建地图", shortcut: "", run: () => $("#newBtn").click() },
     { label: "打开地图", shortcut: "Ctrl+O", run: () => $("#openBtn").click() },
     { label: "另存为", shortcut: "Ctrl+S", run: () => $("#saveBtn").click() },
@@ -1398,7 +2577,11 @@
     bindPalette();
     new ResizeObserver(resizeCanvas).observe($("#canvasWrap"));
     setTool("select");
-    loadNativeFunctions().then(refreshInfo);
+    loadNativeFunctions().then(refreshInfo).then(() => {
+      pollSync();
+      clearInterval(state.sync.timer);
+      state.sync.timer = setInterval(pollSync, 1500);
+    });
   }
 
   boot();

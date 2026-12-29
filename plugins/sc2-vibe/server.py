@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import urllib.request
 from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parent
@@ -22,8 +23,46 @@ for path in (PROJ / "analysis", PROJ / "analysis" / "gui"):
 
 import vibe_editor  # noqa: E402
 
-SERVER_INFO = {"name": "sc2-vibe", "version": "1.61.0"}
+SERVER_INFO = {"name": "sc2-vibe", "version": "1.66.0"}
 PROTOCOL_VERSION = "2024-11-05"
+EDITOR_URL = os.environ.get("SC2_VIBE_EDITOR_URL", "http://127.0.0.1:8765").rstrip("/")
+
+
+def _notify_visual_editor(path: str | os.PathLike[str], *, tool: str,
+                          summary: str = "", mode: str | None = None) -> dict:
+    """把 MCP 写图结果推送给正在运行的本地可视化编辑器（未运行则静默跳过）。"""
+    resolved = Path(path)
+    if not resolved.is_absolute():
+        resolved = (PROJ / resolved).resolve()
+    payload = {"path": str(resolved), "tool": tool, "summary": summary}
+    if mode:
+        payload["mode"] = str(mode)
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        EDITOR_URL + "/api/mcp/notify", data=data, method="POST",
+        headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=0.8) as response:
+            body = json.loads(response.read().decode("utf-8") or "{}")
+        event = body.get("event") or {}
+        return {"notified": True, "url": EDITOR_URL,
+                "status": event.get("status"), "message": event.get("message")}
+    except Exception as exc:
+        return {"notified": False, "url": EDITOR_URL,
+                "reason": f"{type(exc).__name__}: {exc}"}
+
+
+def _attach_editor_sync(result, out: str, tool: str, *, dry_run: bool) -> object:
+    if not isinstance(result, dict):
+        return result
+    if dry_run:
+        result["editorSync"] = {"notified": False, "reason": "dry-run 不写图，未通知编辑器"}
+        return result
+    plan = result.get("plan") if isinstance(result.get("plan"), dict) else {}
+    summary = str(plan.get("mode") or result.get("mode") or "")
+    result["editorSync"] = _notify_visual_editor(out, tool=tool, summary=summary,
+                                                 mode=plan.get("mode") or result.get("mode"))
+    return result
 
 TOOLS = [
     {
@@ -172,11 +211,14 @@ def call_tool(name: str, arguments: dict) -> dict:
             custom_unit=arguments.get("custom_unit"),
             custom_commander=arguments.get("custom_commander"))
     if name == "sc2_vibe_apply":
-        return vibe_editor.apply_plan(
+        dry_run = bool(arguments.get("dry_run", False))
+        result = vibe_editor.apply_plan(
             arguments["plan"], arguments["out"],
             force=bool(arguments.get("force", False)),
-            dry_run=bool(arguments.get("dry_run", False)),
+            dry_run=dry_run,
             backup=bool(arguments.get("backup", True)))
+        return _attach_editor_sync(result, arguments["out"], "sc2_vibe_apply",
+                                   dry_run=dry_run)
     if name == "sc2_vibe_verify":
         plan = arguments.get("plan") or None
         return vibe_editor.verify_plan(
@@ -194,12 +236,16 @@ def call_tool(name: str, arguments: dict) -> dict:
             gamedata=arguments.get("gamedata"),
             custom_unit=arguments.get("custom_unit"),
             custom_commander=arguments.get("custom_commander"))
+        dry_run = bool(arguments.get("dry_run", False))
         result = vibe_editor.apply_plan(
             plan, arguments["out"],
             force=bool(arguments.get("force", False)),
-            dry_run=bool(arguments.get("dry_run", False)),
+            dry_run=dry_run,
             backup=bool(arguments.get("backup", True)))
-        result["next"] = "sc2_vibe_verify"
+        result = _attach_editor_sync(result, arguments["out"], "sc2_vibe_run",
+                                     dry_run=dry_run)
+        if isinstance(result, dict):
+            result["next"] = "sc2_vibe_verify"
         return result
     if name == "sc2_vibe_capabilities":
         return {
@@ -269,6 +315,40 @@ def call_tool(name: str, arguments: dict) -> dict:
                 "tool": "sc2_editor map-preview <map> <out.png>",
                 "content": "地形 hillshade + 单位/装饰物/点叠加",
                 "evidence": "build/ab/map_preview_test.png",
+            },
+            "data_assets_panel": {
+                "tool": "analysis/data_editor.py + visual_editor 数据/资产对话框",
+                "catalog": "浏览/字段编辑/加删字段/克隆删除新建记录/替换整份 Catalog XML",
+                "assets": "导入(文件/base64)/图片预览(DDS/PNG)/音频播放/引用分析/"
+                          "重命名(可同步更新 Catalog/Preload 引用)/删除(被引用需 force)/生成提示音 WAV",
+                "two_load_verified": "build/visual_editor/p0_two_load_verify_result.json",
+                "api": ["/api/data", "/api/data/record", "/api/data/raw",
+                        "/api/data/edit", "/api/assets", "/api/asset/raw",
+                        "/api/asset/preview", "/api/asset/action"],
+                "evidence": "build/visual_editor/data_ui_result.json / "
+                            "data_panel_catalog.png / data_panel_assets.png",
+            },
+            "trigger_graph_gui": {
+                "tool": "analysis/visual_editor.py 触发器面板/检查器/节点图/变量函数弹窗",
+                "actions": ["add_trigger", "rename_trigger", "remove_trigger",
+                            "add_variable", "remove_variable", "add_function",
+                            "remove_function", "add", "remove"],
+                "authoring": "字面量/变量/触发器引用参数；自定义 Action/Function 节点；"
+                             "Function 自动 Return",
+                "mapscript_modes": ["regenerate", "xml-only", "overwrite"],
+                "custom_mapscript": "info.mapScriptCustom 检测；默认仅触发器 XML，"
+                                    "覆盖自定义 MapScript 需显式 mapScriptMode=overwrite",
+                "evidence": "build/visual_editor/trigger_ui_result.json / "
+                            "p0_trigger_ui_result.json / trigger_graph_enhanced.png / "
+                            "trigger_lib_dialog.png / p0_two_load_verify_result.json",
+            },
+            "editor_sync": {
+                "trigger": "sc2_vibe_apply / sc2_vibe_run 写图成功后 POST /api/mcp/notify",
+                "editor_env": "SC2_VIBE_EDITOR_URL（默认 http://127.0.0.1:8765）",
+                "watch": "visual_editor 源地图文件监听（1s）+ 前端 /api/sync 轮询（1.5s）",
+                "behavior": "干净自动重载；有本地编辑弹「重载外部版本/忽略」；"
+                            "MCP 生成新图弹「打开新地图」",
+                "evidence": "build/visual_editor/sync_e2e_result.json / sync_ui_result.json",
             },
             "custom_unit_assets": {
                 "fields": ["model_path", "portrait", "icon", "scale"],

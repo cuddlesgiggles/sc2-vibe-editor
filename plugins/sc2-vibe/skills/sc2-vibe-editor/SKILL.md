@@ -623,9 +623,48 @@ artifactLast, leaderboardRows, leaderboardTop, textTags, surrendered, status, ti
 - **触发器图（v1.60）**：原生函数搜索、带字面量参数的 Action/Condition 节点增删、
   Trigger→Event/Condition/Action 节点图 SVG、`编译预检`（GalaxyScriptCompiler saved 模式，
   需环境提供编译器）。
-- 边界：2D 俯视，不是 3D 模型视口；Data/Assets 编辑未做；触发器暂不支持表达式/
-  自定义 FunctionDef UI；没有原生编辑器保存校验。全量 194/194；端到端生成+验证证据
-  `build/visual_editor/ai_mod_api.SC2Map` / `cn_v5_ai.png`。
+- **逻辑图与原生编辑器（v1.62）**：`逻辑图` 从 GameData Catalog 提取
+  单位→技能→效果→Behavior→Actor→Button/Upgrade/UserData 引用图（搜索/节点字段）；
+  `原生编辑器` 启动真实 `SC2Editor_x64.exe` 打开工作副本快照，PrintWindow 界面 +
+  GfxViewClass 窗口 DC BitBlt 合成真实 3D 视口，支持定时刷新/重载/关闭；遇到
+  `Downloading Data` 自动取消避免大体积下载。原生编辑器改动不自动回写。
+- **MCP→网页实时同步（v1.63）**：MCP `sc2_vibe_apply`/`sc2_vibe_run` 写图成功后
+  主动 POST 本地编辑器 `/api/mcp/notify`（环境变量 `SC2_VIBE_EDITOR_URL`，默认
+  `http://127.0.0.1:8765`）；网页通过源地图文件监听（1s）与 `GET /api/sync` 轮询
+  （1.5s）感知外部变化：干净时自动重载、有本地编辑时弹「重载外部版本/忽略」
+  （`POST /api/reload`，force=true 强制且可撤销找回）、MCP 生成新图时提示「打开新地图」。
+  未运行编辑器则静默跳过；dry-run 不通知。证据 `build/visual_editor/sync_e2e_result.json`
+  / `sync_ui_result.json` / `sync_ui_pending.png`。
+- **触发器图增强（v1.64）**：触发器面板可新建（默认 MapInit 事件）/检查器改名/删除；
+  「变量/函数」弹窗管理全局/局部变量与自定义 FunctionDef（Action/Function 自动 Return）；
+  节点参数支持字面量/变量引用/触发器引用，节点可来自原生函数或自定义函数；
+  增强节点图显示 `AgentHeal(变量:Counter)` 参数解析、自定义函数/变量区，支持搜索与点击定位。
+  编辑入口加会话锁（避免 `/api/info` 并发导致 `WinError 5`）；证据
+  `build/visual_editor/trigger_ui_result.json` / `trigger_graph_enhanced.png` /
+  `trigger_lib_dialog.png`。仍需 CLI trigger-plan 的：嵌套函数表达式 GUI、原版编辑器保存真值。
+- **自定义 MapScript 模式（v1.66）**：`info.mapScriptCustom` 检测自定义脚本；触发器面板
+  「MapScript 模式」`regenerate`（默认重生成，自定义图上会被明确拒绝）/`xml-only`
+  （仅改 Triggers/TriggerStrings XML，不改 MapScript）/`overwrite`（显式覆盖并重生成，
+  可从历史撤销）。真实 Vesper 副本验证 xml-only 后自定义性保持、overwrite 后
+  MapScript 变为生成脚本且校验 ok；证据 `p0_trigger_ui_result.json` / `p0_custom_mapscript_ui.png`。
+- **资产引用保护（v1.66）**：删除被 Catalog/Preload 引用的资产需 `force=true`
+  （前端确认框列出引用）；重命名默认 `updateRefs=true` 同步更新 Catalog/Preload 引用
+  （前端开关默认勾选），历史标签标「同步引用 N 处」。证据 `p0_assets_ui_result.json`。
+- **真机两轮验收（v1.66）**：Vesper 副本同时做 Catalog 加字段、导入 WAV、
+  自定义 MapScript 下 xml-only 加变量，`vibe_editor.py verify --bank VibeCoopCommander --tries 2`
+  → `passed=True/two_loads=True`，两次均“已进图”，Bank 两次均找到且新鲜；
+  证据 `build/visual_editor/p0_verify_prepare.json` / `p0_two_load_verify_result.json` /
+  `p0_two_load_verify_screen.png`。
+- **数据/资产面板（v1.65）**：`数据/资产` 按钮打开双标签对话框：
+  GameData Catalog 浏览/搜索记录，叶子字段编辑、加/删字段、克隆/删除/新建记录、
+  整份 Catalog XML 替换（`analysis/data_editor.py`，`/api/data*`）；
+  Assets 列表+Catalog/Preload 引用分析、本地文件/base64 导入、图片(DDS/PNG)预览、
+  音频播放、重命名/删除、生成提示音 WAV（`/api/asset*`）。证据
+  `build/visual_editor/data_ui_result.json` / `data_panel_catalog.png` / `data_panel_assets.png`。
+  边界：暂不支持从零新建 Catalog 文件（需先有该 Catalog 或走 CLI/生成器）。
+- 边界：2D 俯视，不是 3D 模型视口；没有原生编辑器保存校验。端到端生成+验证证据
+  `build/visual_editor/ai_mod_api.SC2Map` / `cn_v5_ai.png`；v1.62 逻辑图/原生截图
+  `cn_v9_logic_graph.png` / `cn_v9_native_editor.png`。
 
 ## 5. 验收口径
 

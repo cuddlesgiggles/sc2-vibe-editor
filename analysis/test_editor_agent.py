@@ -2352,6 +2352,358 @@ class VisualEditorTests(unittest.TestCase):
         finally:
             shutil.rmtree(session.workdir, ignore_errors=True)
 
+    def test_trigger_graph_crud_variables_and_functions(self):
+        import visual_editor
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            events = visual_editor.VisualEditorSession.native_search(
+                "TriggerAddEventMapInit", "event")
+            self.assertTrue(any(item["name"] == "TriggerAddEventMapInit" for item in events))
+            self.assertFalse(any(item["name"] == "TriggerAddEventMapInit"
+                                 for item in visual_editor.VisualEditorSession.native_search(
+                                     "TriggerAddEventMapInit", "action")))
+            info = session.trigger_action({
+                "action": "add_trigger", "name": "Agent Wave Trigger",
+                "event": "TriggerAddEventMapInit"})
+            created = next(t for t in info["triggers"] if t["name"] == "Agent Wave Trigger")
+            self.assertEqual(["TriggerAddEventMapInit"], created["eventNames"])
+            self.assertIn("新建触发器 Agent Wave Trigger",
+                          info["history"]["entries"][-1]["label"])
+            trigger_id = created["id"]
+            info = session.trigger_action({
+                "action": "rename_trigger", "trigger": trigger_id,
+                "name": "Agent Renamed Trigger"})
+            self.assertEqual("Agent Renamed Trigger",
+                             next(t for t in info["triggers"]
+                                  if t["id"] == trigger_id)["name"])
+            info = session.trigger_action({
+                "action": "add_variable", "name": "Counter", "type": "int",
+                "scope": "global", "initial": "0"})
+            counter = next(v for v in info["triggerVariables"] if v["name"] == "Counter")
+            self.assertEqual("global", counter["scope"])
+            self.assertEqual("0", counter["initial"]["value"])
+            info = session.trigger_action({
+                "action": "add_variable", "name": "LocalFlag", "type": "bool",
+                "scope": "local", "owner": trigger_id, "initial": "true"})
+            local = next(v for v in info["triggerVariables"] if v["name"] == "LocalFlag")
+            self.assertEqual("local", local["scope"])
+            self.assertEqual(trigger_id, local["owner"])
+            info = session.trigger_action({
+                "action": "add_function", "name": "AgentHeal", "kind": "Action",
+                "parameters": [{"name": "amount", "type": "int"}]})
+            heal = next(f for f in info["triggerFunctions"] if f["name"] == "AgentHeal")
+            self.assertEqual("Action", heal["kind"])
+            self.assertEqual("void", heal["return_type"])
+            before = len(next(t for t in info["triggers"]
+                              if t["id"] == trigger_id)["actions"])
+            info = session.trigger_action({
+                "action": "add", "trigger": trigger_id, "kind": "Action",
+                "source": "custom", "function": "AgentHeal", "parameters": [""],
+                "parameterExpressions": [{"kind": "variable", "id": counter["id"]}]})
+            trigger = next(t for t in info["triggers"] if t["id"] == trigger_id)
+            self.assertEqual(before + 1, len(trigger["actions"]))
+            call_id = trigger["actions"][-1]
+            call = next(c for c in info["triggerCalls"] if c["id"] == call_id)
+            self.assertIsNone(call["library"])
+            self.assertEqual(heal["id"], call["function_id"])
+            self.assertEqual({"kind": "variable", "id": counter["id"]},
+                             call["parameters"][0]["expression"])
+            with AgentMapEditor(session.current) as editor:
+                self.assertEqual("ok", editor.validate(session.current)["mapscript"])
+                script = editor.read("MapScript.galaxy")
+                self.assertIn(b"AgentHeal(gv_Counter);", script)
+                self.assertIn(b"gt_AgentRenamedTrigger", script)
+            info = session.trigger_action({
+                "action": "add_function", "name": "AgentReady", "kind": "Function",
+                "return_type": "bool", "return_value": "true"})
+            ready = next(f for f in info["triggerFunctions"] if f["name"] == "AgentReady")
+            self.assertEqual("bool", ready["return_type"])
+            info = session.trigger_action({
+                "action": "add", "trigger": trigger_id, "kind": "Condition",
+                "source": "custom", "function": "AgentReady", "parameters": []})
+            trigger = next(t for t in info["triggers"] if t["id"] == trigger_id)
+            self.assertIn("AgentReady", trigger["conditionNames"])
+            with AgentMapEditor(session.current) as editor:
+                self.assertEqual("ok", editor.validate(session.current)["mapscript"])
+                self.assertIn(b"bool gf_AgentReady", editor.read("MapScript.galaxy"))
+            action_call = next(c for c in info["triggerCalls"]
+                               if c["function_id"] == heal["id"])
+            info = session.trigger_action({
+                "action": "remove", "trigger": trigger_id, "kind": "Action",
+                "call": action_call["id"]})
+            condition_call = next(c for c in info["triggerCalls"]
+                                  if c["function_id"] == ready["id"])
+            info = session.trigger_action({
+                "action": "remove", "trigger": trigger_id, "kind": "Condition",
+                "call": condition_call["id"]})
+            info = session.trigger_action({
+                "action": "remove_function", "function": heal["id"]})
+            self.assertNotIn("AgentHeal", [f["name"] for f in info["triggerFunctions"]])
+            info = session.trigger_action({
+                "action": "remove_variable", "variable": counter["id"]})
+            self.assertNotIn(counter["id"],
+                             [v["id"] for v in info["triggerVariables"]])
+            info = session.trigger_action({
+                "action": "remove_trigger", "trigger": trigger_id})
+            self.assertNotIn(trigger_id, [t["id"] for t in info["triggers"]])
+            with AgentMapEditor(session.current) as editor:
+                self.assertEqual("ok", editor.validate(session.current)["mapscript"])
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_trigger_action_rejects_unknown_variable_and_wrong_function_kind(self):
+        import visual_editor
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            trigger_id = session.info()["triggers"][0]["id"]
+            with self.assertRaisesRegex(visual_editor.VisualEditorError, "变量不存在"):
+                session.trigger_action({
+                    "action": "add", "trigger": trigger_id, "kind": "Action",
+                    "function": "Wait", "parameters": ["", "1"],
+                    "parameterExpressions": [{"kind": "variable", "id": "DEADBEEF"}, None]})
+            session.trigger_action({
+                "action": "add_function", "name": "AgentInt", "kind": "Function",
+                "return_type": "int", "return_value": "1"})
+            with self.assertRaisesRegex(visual_editor.VisualEditorError, "动作函数必须返回 void"):
+                session.trigger_action({
+                    "action": "add", "trigger": trigger_id, "kind": "Action",
+                    "source": "custom", "function": "AgentInt", "parameters": []})
+            with self.assertRaisesRegex(visual_editor.VisualEditorError, "触发器不存在"):
+                session.trigger_action({
+                    "action": "rename_trigger", "trigger": "DEADBEEF", "name": "X"})
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_trigger_custom_mapscript_modes_and_explicit_overwrite(self):
+        import visual_editor
+        with tempfile.TemporaryDirectory() as td:
+            custom_map = Path(td) / "custom-script.SC2Map"
+            custom_script = (b'include "TriggerLibs/NativeLib"\n\n'
+                             b'// custom hand-written script\n'
+                             b'void InitMap () {\n    MeleeInitOptions();\n}\n')
+            with AgentMapEditor(SOURCE) as editor:
+                editor.replace("MapScript.galaxy", custom_script, custom_map)
+            session = visual_editor.VisualEditorSession(custom_map)
+            try:
+                info = session.info()
+                self.assertTrue(info["mapScriptCustom"])
+                trigger_id = info["triggers"][0]["id"]
+                with self.assertRaisesRegex(visual_editor.VisualEditorError,
+                                            "自定义脚本"):
+                    session.trigger_action({
+                        "action": "rename_trigger", "trigger": trigger_id,
+                        "name": "Custom Renamed"})
+                with AgentMapEditor(session.current) as editor:
+                    self.assertEqual(custom_script, editor.read("MapScript.galaxy"))
+                xml_only = session.trigger_action({
+                    "action": "add_variable", "name": "CustomCounter", "type": "int",
+                    "scope": "global", "initial": "0", "mapScriptMode": "xml-only"})
+                self.assertIn("（仅触发器 XML）",
+                              xml_only["history"]["entries"][-1]["label"])
+                self.assertTrue(xml_only["mapScriptCustom"])
+                self.assertTrue(any(v["name"] == "CustomCounter"
+                                    for v in xml_only["triggerVariables"]))
+                with AgentMapEditor(session.current) as editor:
+                    self.assertEqual(custom_script, editor.read("MapScript.galaxy"))
+                overwritten = session.trigger_action({
+                    "action": "rename_trigger", "trigger": trigger_id,
+                    "name": "Custom Regenerated", "mapScriptMode": "overwrite"})
+                self.assertIn("（覆盖 MapScript）",
+                              overwritten["history"]["entries"][-1]["label"])
+                self.assertFalse(overwritten["mapScriptCustom"])
+                with AgentMapEditor(session.current) as editor:
+                    script = editor.read("MapScript.galaxy")
+                    self.assertIn(b"Generated Map Script", script[:512])
+                    self.assertEqual("ok", editor.validate(session.current)["mapscript"])
+                with self.assertRaisesRegex(visual_editor.VisualEditorError,
+                                            "mapScriptMode"):
+                    session.trigger_action({
+                        "action": "rename_trigger", "trigger": trigger_id,
+                        "name": "Bad Mode", "mapScriptMode": "bogus"})
+            finally:
+                shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_data_panel_catalog_edit_fields_and_records(self):
+        import data_editor
+        import visual_editor
+        button_member = r"Base.SC2Data\GameData\ButtonData.xml"
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            panel = session.data_info()
+            self.assertIn("ButtonData.xml",
+                          [item["filename"] for item in panel["catalogs"]])
+            record = next(item for item in panel["records"]
+                          if item["member"] == button_member
+                          and item["tag"] == "CButton"
+                          and item["id"] == "VoidImmortalShieldRestore")
+            self.assertEqual("button", record["kind"])
+            detail = session.data_record({
+                "member": button_member, "tag": "CButton",
+                "id": "VoidImmortalShieldRestore"})
+            abil_cmd = next(field for field in detail["fields"]
+                            if field["tag"] == "AbilCmd")
+            self.assertEqual([0], abil_cmd["path"])
+            self.assertEqual("RoboticsFacilityTrain,Train19", abil_cmd["value"])
+            edited = session.data_edit({
+                "action": "set_field", "member": button_member,
+                "tag": "CButton", "id": "VoidImmortalShieldRestore",
+                "path": abil_cmd["path"], "attr": "value",
+                "value": "RoboticsFacilityTrain,Train18"})
+            self.assertIn("修改字段 AbilCmd", edited["history"]["entries"][-1]["label"])
+            detail = session.data_record({
+                "member": button_member, "tag": "CButton",
+                "id": "VoidImmortalShieldRestore"})
+            self.assertEqual("RoboticsFacilityTrain,Train18",
+                             next(field for field in detail["fields"]
+                                  if field["tag"] == "AbilCmd")["value"])
+            added = session.data_edit({
+                "action": "add_field", "member": button_member,
+                "tag": "CButton", "id": "VoidImmortalShieldRestore",
+                "fieldTag": "Tooltip", "attr": "#text", "value": "文本初始"})
+            self.assertIn("添加字段 Tooltip", added["history"]["entries"][-1]["label"])
+            detail = session.data_record({
+                "member": button_member, "tag": "CButton",
+                "id": "VoidImmortalShieldRestore"})
+            tooltip = next(field for field in detail["fields"]
+                           if field["tag"] == "Tooltip")
+            self.assertEqual("文本初始", tooltip["value"])
+            self.assertEqual("#text", tooltip["valueAttr"])
+            session.data_edit({
+                "action": "set_field", "member": button_member,
+                "tag": "CButton", "id": "VoidImmortalShieldRestore",
+                "path": tooltip["path"], "attr": "#text", "value": "文本覆盖"})
+            detail = session.data_record({
+                "member": button_member, "tag": "CButton",
+                "id": "VoidImmortalShieldRestore"})
+            tooltip = next(field for field in detail["fields"]
+                           if field["tag"] == "Tooltip")
+            self.assertEqual("#text", tooltip["valueAttr"])
+            self.assertEqual("文本覆盖", tooltip["value"])
+            session.data_edit({
+                "action": "remove_field", "member": button_member,
+                "tag": "CButton", "id": "VoidImmortalShieldRestore",
+                "path": tooltip["path"]})
+            detail = session.data_record({
+                "member": button_member, "tag": "CButton",
+                "id": "VoidImmortalShieldRestore"})
+            self.assertFalse(any(field["tag"] == "Tooltip"
+                                 for field in detail["fields"]))
+            session.data_edit({
+                "action": "add_record", "member": button_member,
+                "recordTag": "CButton", "id": "AgentButton",
+                "parent": "VoidImmortalShieldRestore"})
+            cloned = session.data_edit({
+                "action": "clone_record", "member": button_member,
+                "tag": "CButton", "id": "AgentButton", "new_id": "AgentButtonCopy"})
+            self.assertIn("克隆记录 CButton:AgentButton -> AgentButtonCopy",
+                          cloned["history"]["entries"][-1]["label"])
+            panel = session.data_info()
+            ids = [item["id"] for item in panel["records"]
+                   if item["member"] == button_member]
+            self.assertIn("AgentButton", ids)
+            self.assertIn("AgentButtonCopy", ids)
+            raw = session.data_raw({"member": button_member})
+            self.assertIn("<Catalog", raw["text"])
+            session.data_edit({
+                "action": "remove_record", "member": button_member,
+                "tag": "CButton", "id": "AgentButtonCopy"})
+            session.data_edit({
+                "action": "remove_record", "member": button_member,
+                "tag": "CButton", "id": "AgentButton"})
+            with self.assertRaises(data_editor.DataEditorError):
+                session.data_edit({
+                    "action": "clone_record", "member": button_member,
+                    "tag": "CButton", "id": "VoidImmortalShieldRestore",
+                    "new_id": "VoidImmortalShieldRestore"})
+            with AgentMapEditor(session.current) as editor:
+                self.assertEqual("ok", editor.validate(session.current)["catalog_data"]
+                                 ["ButtonData.xml"])
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_assets_import_preview_refs_rename_delete(self):
+        import base64
+        import data_editor
+        import visual_editor
+        from io import BytesIO
+        from PIL import Image
+        buffer = BytesIO()
+        Image.new("RGBA", (8, 8), (32, 160, 220, 255)).save(buffer, format="PNG")
+        png_bytes = buffer.getvalue()
+        button_member = r"Base.SC2Data\GameData\ButtonData.xml"
+        icon_name = r"Assets\Textures\agent_icon.png"
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            self.assertEqual([], session.assets_info()["assets"])
+            info = session.asset_action({
+                "action": "import", "name": icon_name,
+                "data_base64": base64.b64encode(png_bytes).decode("ascii")})
+            self.assertIn("导入资产 " + icon_name,
+                          info["history"]["entries"][-1]["label"])
+            assets = session.assets_info()["assets"]
+            icon = next(item for item in assets if item["name"] == icon_name)
+            self.assertEqual("image", icon["kind"])
+            self.assertEqual(len(png_bytes), icon["size"])
+            self.assertEqual(0, icon["refCount"])
+            self.assertEqual(b"\x89PNG", session.asset_preview(icon_name)[:4])
+            session.data_edit({
+                "action": "add_field", "member": button_member,
+                "tag": "CButton", "id": "VoidImmortalShieldRestore",
+                "fieldTag": "Icon", "value": icon_name})
+            assets = session.assets_info()["assets"]
+            icon = next(item for item in assets if item["name"] == icon_name)
+            self.assertEqual(1, icon["refCount"])
+            self.assertEqual("VoidImmortalShieldRestore", icon["refs"][0]["id"])
+            with self.assertRaises(data_editor.DataEditorError):
+                session.asset_action({
+                    "action": "import", "name": icon_name,
+                    "data_base64": base64.b64encode(png_bytes).decode("ascii")})
+            session.asset_action({
+                "action": "generate_wav",
+                "name": r"Assets\Sounds\agent_beep.wav"})
+            assets = session.assets_info()["assets"]
+            wav = next(item for item in assets if item["name"] == r"Assets\Sounds\agent_beep.wav")
+            self.assertEqual("audio", wav["kind"])
+            _, wav_bytes = session.asset_raw(wav["name"])
+            self.assertEqual(b"RIFF", wav_bytes[:4])
+            renamed_name = r"Assets\Textures\agent_icon2.png"
+            renamed = session.asset_action({
+                "action": "rename", "name": icon_name, "newName": renamed_name})
+            self.assertIn("同步引用 1 处",
+                          renamed["history"]["entries"][-1]["label"])
+            assets = session.assets_info()["assets"]
+            names = [item["name"] for item in assets]
+            self.assertNotIn(icon_name, names)
+            self.assertIn(renamed_name, names)
+            renamed_icon = next(item for item in assets if item["name"] == renamed_name)
+            self.assertEqual(1, renamed_icon["refCount"])
+            detail = session.data_record({
+                "member": button_member, "tag": "CButton",
+                "id": "VoidImmortalShieldRestore"})
+            icon_field = next(field for field in detail["fields"]
+                              if field["tag"] == "Icon")
+            self.assertEqual(renamed_name, icon_field["value"])
+            with self.assertRaisesRegex(data_editor.DataEditorError, "仍被 1 处引用"):
+                session.asset_action({"action": "delete", "name": renamed_name})
+            for bad_name in ("../evil.png", r"Assets\Textures\..\..\evil.png",
+                             r"C:\evil.png", r"Assets\BadDir\evil.png"):
+                with self.assertRaises(data_editor.DataEditorError):
+                    session.asset_action({
+                        "action": "import", "name": bad_name,
+                        "data_base64": base64.b64encode(png_bytes).decode("ascii")})
+            forced = session.asset_action({
+                "action": "delete", "name": renamed_name, "force": True})
+            self.assertIn("删除资产 " + renamed_name,
+                          forced["history"]["entries"][-1]["label"])
+            session.asset_action({
+                "action": "delete", "name": r"Assets\Sounds\agent_beep.wav"})
+            self.assertEqual([], session.assets_info()["assets"])
+            with AgentMapEditor(session.current) as editor:
+                self.assertEqual("ok", editor.validate(session.current)["catalog_data"]
+                                 ["ButtonData.xml"])
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
     def test_ui_designer_spec_preview_and_build(self):
         import ui_designer
         import visual_editor
@@ -2396,6 +2748,268 @@ class VisualEditorTests(unittest.TestCase):
             self.assertEqual("测试作者", updated["metadata"]["author"])
         finally:
             shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_logic_graph_extracts_catalog_nodes_and_edges(self):
+        import urllib.request
+        import logic_graph
+        import visual_editor
+        with AgentMapEditor(SOURCE) as editor:
+            graph = logic_graph.build_logic_graph(editor)
+        self.assertGreaterEqual(graph["stats"]["nodes"], 3)
+        self.assertGreaterEqual(graph["stats"]["edges"], 1)
+        kinds = graph["stats"]["kinds"]
+        self.assertIn("unit", kinds)
+        self.assertIn("ability", kinds)
+        session = visual_editor.VisualEditorSession(SOURCE)
+        visual_editor.STORE.session = session
+        server = visual_editor.ThreadingHTTPServer(("127.0.0.1", 0), visual_editor.Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            with urllib.request.urlopen(base + "/api/logic") as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            self.assertEqual(graph["stats"]["nodes"], payload["stats"]["nodes"])
+            self.assertTrue(all(node["id"].startswith(node["tag"] + ":")
+                                for node in payload["nodes"]))
+        finally:
+            server.shutdown()
+            server.server_close()
+            shutil.rmtree(session.workdir, ignore_errors=True)
+            visual_editor.STORE.session = None
+
+    def test_native_editor_session_idle_and_safe_close(self):
+        import native_editor
+        session = native_editor.NativeEditorSession(Path(tempfile.gettempdir()))
+        status = session.status()
+        self.assertEqual("idle", status["stage"])
+        self.assertFalse(status["running"])
+        closed = session.close()
+        self.assertEqual("closed", closed["stage"])
+        self.assertIsNone(closed["pid"])
+
+    @staticmethod
+    def _overwrite_metadata(target: Path, name: str) -> None:
+        stage = target.with_name(target.name + ".stage.SC2Map")
+        with AgentMapEditor(target) as editor:
+            editor.set_metadata(stage, name=name, author="MCP", description="external")
+        os.replace(stage, target)
+
+    def test_external_sync_reload_clean_and_dirty(self):
+        import visual_editor
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "sync_src.SC2Map"
+            shutil.copyfile(SOURCE, src)
+            session = visual_editor.VisualEditorSession(src)
+            try:
+                state = session.sync_state()
+                self.assertFalse(state["dirty"])
+                self.assertFalse(state["externalChanged"])
+                self.assertIsNone(session.external_sha())
+                self._overwrite_metadata(src, "外部版本A")
+                self.assertIsNotNone(session.external_sha())
+                self.assertFalse(session.is_dirty())
+                reloaded = session.reload_from_source()
+                self.assertEqual("外部版本A", reloaded["metadata"]["name"])
+                self.assertFalse(reloaded["sync"]["dirty"])
+                self.assertFalse(reloaded["sync"]["externalChanged"])
+                self.assertIsNone(session.external_sha())
+                session.update_metadata({"name": "本地编辑"})
+                self.assertTrue(session.is_dirty())
+                self._overwrite_metadata(src, "外部版本B")
+                with self.assertRaises(visual_editor.VisualEditorError):
+                    session.reload_from_source()
+                forced = session.reload_from_source("重载外部版本", force=True)
+                self.assertEqual("外部版本B", forced["metadata"]["name"])
+                self.assertFalse(forced["sync"]["dirty"])
+                self.assertIsNone(session.external_sha())
+                self.assertEqual("重载外部版本", forced["history"]["entries"][-1]["label"])
+            finally:
+                shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_http_sync_mcp_notify_pending_and_force_reload(self):
+        import urllib.error
+        import urllib.request
+        import visual_editor
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "http_sync.SC2Map"
+            other = Path(td) / "other_map.SC2Map"
+            shutil.copyfile(SOURCE, src)
+            shutil.copyfile(SOURCE, other)
+            session = visual_editor.VisualEditorSession(src)
+            visual_editor.STORE.session = session
+            visual_editor.STORE.events = []
+            server = visual_editor.ThreadingHTTPServer(("127.0.0.1", 0), visual_editor.Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+
+            def get(path):
+                with urllib.request.urlopen(base + path) as response:
+                    return json.loads(response.read().decode("utf-8"))
+
+            def post(path, payload):
+                data = json.dumps(payload).encode("utf-8")
+                request = urllib.request.Request(
+                    base + path, data=data, method="POST",
+                    headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(request) as response:
+                    return json.loads(response.read().decode("utf-8"))
+
+            try:
+                state = get("/api/sync")
+                self.assertEqual(session.id, state["session"])
+                self.assertFalse(state["dirty"])
+                self.assertEqual([], state["events"])
+                self._overwrite_metadata(src, "MCP版本1")
+                notified = post("/api/mcp/notify", {
+                    "path": str(src), "tool": "sc2_vibe_apply",
+                    "summary": "tower_defense"})
+                self.assertTrue(notified["ok"])
+                self.assertEqual("applied", notified["event"]["status"])
+                self.assertIsNone(notified["info"])
+                self.assertEqual("MCP版本1", get("/api/info")["metadata"]["name"])
+                state = get("/api/sync")
+                self.assertEqual("applied", state["events"][-1]["status"])
+                self.assertEqual("sc2_vibe_apply", state["events"][-1]["tool"])
+                self.assertFalse(state["externalChanged"])
+                session.update_metadata({"name": "网页本地编辑"})
+                self._overwrite_metadata(src, "MCP版本2")
+                pending = post("/api/mcp/notify", {
+                    "path": str(src), "tool": "sc2_vibe_apply"})
+                self.assertEqual("pending", pending["event"]["status"])
+                self.assertIsNone(pending["info"])
+                state = get("/api/sync")
+                self.assertTrue(state["dirty"])
+                self.assertTrue(state["externalChanged"])
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    post("/api/reload", {})
+                self.assertEqual(400, ctx.exception.code)
+                reloaded = post("/api/reload", {"force": True})
+                self.assertEqual("MCP版本2", reloaded["metadata"]["name"])
+                self.assertFalse(reloaded["sync"]["dirty"])
+                self.assertFalse(reloaded["sync"]["externalChanged"])
+                other_event = post("/api/mcp/notify", {
+                    "path": str(other), "tool": "sc2_vibe_run",
+                    "summary": "tavern"})
+                self.assertEqual("available", other_event["event"]["status"])
+                self.assertEqual(str(other), other_event["event"]["path"])
+                self.assertIsNone(other_event["info"])
+            finally:
+                server.shutdown()
+                server.server_close()
+                shutil.rmtree(session.workdir, ignore_errors=True)
+                visual_editor.STORE.session = None
+                visual_editor.STORE.events = []
+
+    def test_file_watch_sync_auto_reloads_clean_and_flags_dirty(self):
+        import urllib.request
+        import visual_editor
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "watch_src.SC2Map"
+            shutil.copyfile(SOURCE, src)
+            session = visual_editor.VisualEditorSession(src)
+            visual_editor.STORE.session = session
+            visual_editor.STORE.events = []
+            server = visual_editor.ThreadingHTTPServer(("127.0.0.1", 0), visual_editor.Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+
+            def get_sync():
+                with urllib.request.urlopen(base + "/api/sync") as response:
+                    return json.loads(response.read().decode("utf-8"))
+
+            try:
+                before = get_sync()
+                self.assertFalse(before["reloaded"])
+                self._overwrite_metadata(src, "文件监听版本1")
+                after = get_sync()
+                self.assertTrue(after["reloaded"])
+                self.assertGreater(after["revision"], before["revision"])
+                self.assertEqual("file-watch", after["events"][-1]["tool"])
+                self.assertEqual("applied", after["events"][-1]["status"])
+                self.assertFalse(after["externalChanged"])
+                self.assertEqual("文件监听版本1", session.info()["metadata"]["name"])
+                session.update_metadata({"name": "本地编辑"})
+                self._overwrite_metadata(src, "文件监听版本2")
+                first = get_sync()
+                second = get_sync()
+                self.assertTrue(first["dirty"])
+                self.assertTrue(first["externalChanged"])
+                self.assertTrue(second["externalChanged"])
+                self.assertEqual(len(first["events"]), len(second["events"]))
+                self.assertEqual("pending", second["events"][-1]["status"])
+                self.assertEqual("file-watch", second["events"][-1]["tool"])
+                reloaded = visual_editor.STORE.reload(force=True)
+                self.assertEqual("文件监听版本2", reloaded["metadata"]["name"])
+                self.assertFalse(reloaded["sync"]["dirty"])
+            finally:
+                server.shutdown()
+                server.server_close()
+                shutil.rmtree(session.workdir, ignore_errors=True)
+                visual_editor.STORE.session = None
+                visual_editor.STORE.events = []
+
+    def test_mcp_server_pushes_editor_notification(self):
+        import importlib.util
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        captured = []
+
+        class CaptureHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                captured.append({"path": self.path, "body": body})
+                data = json.dumps({"ok": True, "event": {
+                    "status": "applied", "message": "已自动重载"}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, fmt, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), CaptureHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        spec = importlib.util.spec_from_file_location(
+            "sc2_vibe_server_under_test",
+            HERE.parent / "plugins" / "sc2-vibe" / "server.py")
+        module = importlib.util.module_from_spec(spec)
+        old_url = os.environ.get("SC2_VIBE_EDITOR_URL")
+        spec.loader.exec_module(module)
+        original_url = module.EDITOR_URL
+        module.EDITOR_URL = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            applied = module._attach_editor_sync(
+                {"mode": "tower_defense"}, "build/visual_editor/push_demo.SC2Map",
+                "sc2_vibe_apply", dry_run=False)
+            self.assertTrue(applied["editorSync"]["notified"])
+            self.assertEqual("applied", applied["editorSync"]["status"])
+            self.assertEqual(1, len(captured))
+            self.assertEqual("/api/mcp/notify", captured[0]["path"])
+            self.assertTrue(captured[0]["body"]["path"].endswith("push_demo.SC2Map"))
+            self.assertEqual("sc2_vibe_apply", captured[0]["body"]["tool"])
+            self.assertEqual("tower_defense", captured[0]["body"]["summary"])
+            dry = module._attach_editor_sync(
+                {"mode": "tower_defense"}, "build/visual_editor/dry_demo.SC2Map",
+                "sc2_vibe_apply", dry_run=True)
+            self.assertFalse(dry["editorSync"]["notified"])
+            self.assertEqual(1, len(captured))
+            module.EDITOR_URL = "http://127.0.0.1:9"
+            offline = module._attach_editor_sync(
+                {"mode": "wave_defense"}, "build/visual_editor/offline.SC2Map",
+                "sc2_vibe_run", dry_run=False)
+            self.assertFalse(offline["editorSync"]["notified"])
+        finally:
+            module.EDITOR_URL = original_url
+            if old_url is not None:
+                os.environ["SC2_VIBE_EDITOR_URL"] = old_url
+            server.shutdown()
+            server.server_close()
 
 
 class TerrainEditorTests(unittest.TestCase):

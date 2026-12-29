@@ -596,3 +596,55 @@ skills/sc2-vibe-editor/SKILL.md
 - 实测 Vesper — 星海余烬：两轮进图+Bank `passed=true`，commander=4、4 槽位、
   2/2 火车、level 15、perks 10、mastery 9、prestige 1。
 - 全量回归 195/195。
+
+## v1.62.0（2026-12-28）
+
+- 可视化编辑器新增 **逻辑图**：解析地图 GameData Catalog，按 单位 → 技能 → 效果 →
+  Behavior → Actor → Button/Upgrade/UserData 生成 SVG 引用图，支持搜索高亮与节点字段查看
+  （`GET /api/logic`；Vesper 地图 135 节点 / 167 条引用）。
+- 新增 **原生编辑器** 实时画面：启动真实 `SC2Editor_x64.exe` 打开当前工作副本快照
+  （`Maps/Test/VibeNative_*`），`PrintWindow` 抓界面 + `GfxViewClass` 窗口 DC `BitBlt`
+  合成真实 3D 视口；支持定时刷新、重载当前地图、关闭（`/api/native/*`）。不抢占焦点；
+  若编辑器弹出 `Downloading Data` 自动取消避免大体积下载。
+- 边界：原生编辑器操作的是快照副本，改动不会自动回写；逻辑图每次打开时重新提取。
+- 证据：`build/visual_editor/cn_v9_logic_graph.png`、`cn_v9_native_editor.png`、
+  `native_composite.png`；新增逻辑图/原生会话单测；全量回归见 `build/visual_editor/full_tests_197.out`。
+
+## v1.63.0（2026-12-29）
+
+- **MCP→网页编辑器实时同步**：`sc2_vibe_apply` / `sc2_vibe_run` 写图成功后 POST
+  `/api/mcp/notify` 推送本地可视化编辑器（`SC2_VIBE_EDITOR_URL`，默认
+  `http://127.0.0.1:8765`）；dry-run 不推送，编辑器未运行静默跳过。
+- 网页编辑器新增源地图文件监听（1s）+ `/api/sync` 轮询（1.5s）+ `/api/reload`：
+  干净时自动重载并提示；有本地未保存编辑时横幅「重载外部版本 / 忽略」；
+  MCP 生成另一张新图时提示「打开新地图」；顶栏「实时同步」状态。
+- 证据：`build/visual_editor/sync_e2e_result.json`、`sync_ui_result.json`、
+  `sync_ui_pending.png`；新增 4 项单测。
+
+## v1.64.0（2026-12-29）
+
+- **触发器图增强**：可视化新建/改名/删除触发器；变量与自定义 FunctionDef 管理弹窗
+  （全局/局部变量、Action/Function 自动 Return）；节点参数支持字面量/变量/触发器
+  引用，节点可调用自定义函数；增强节点图显示参数解析、函数/变量区，支持搜索与点击定位。
+- 修复 Session 编辑并发锁问题（Windows `os.replace` `WinError 5`）与前端轮询打断输入。
+- 证据：`build/visual_editor/trigger_ui_result.json`、`trigger_graph_enhanced.png`、
+  `trigger_lib_dialog.png`；新增 2 项触发器单测。
+
+## v1.65.0（2026-12-29）
+
+- **数据/资产编辑面板**：浏览/搜索 GameData Catalog 记录；字段编辑、加/删字段、
+  克隆/删除/新建记录、整份 Catalog XML 替换；Assets 列表与引用分析、文件/base64 导入、
+  图片预览（DDS/PNG 等）、音频播放、重命名/删除、生成提示音 WAV。
+- 新增 `analysis/data_editor.py` 与 `/api/data*`、`/api/asset*` 接口。
+- 证据：`build/visual_editor/data_ui_result.json`、`data_panel_catalog.png`、
+  `data_panel_assets.png`；新增 2 项数据/资产单测。
+
+## v1.66.0（2026-12-29）
+
+- **自定义 MapScript 模式**：检测 `mapScriptCustom`；`regenerate`/`xml-only`/`overwrite`
+  三模式与明确拒绝提示；`overwrite` 显式允许覆盖自定义 MapScript。
+- **资产引用保护**：被引用资产删除需 `force=true`；重命名默认同步更新 Catalog/Preload 引用。
+- **真机两轮验收**：Data+Asset+触发器 XML 修改的 Vesper 副本
+  `verify --bank VibeCoopCommander` → `passed=True/two_loads=True`。
+- 证据：`build/visual_editor/p0_trigger_ui_result.json`、`p0_assets_ui_result.json`、
+  `p0_two_load_verify_result.json`、`p0_two_load_verify_screen.png`。

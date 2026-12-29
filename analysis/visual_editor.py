@@ -18,6 +18,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -38,6 +39,9 @@ from editor_agent import AgentMapEditor, _native_api  # noqa: E402
 import atmosphere  # noqa: E402
 import terrain_editor  # noqa: E402
 import ui_designer  # noqa: E402
+import logic_graph  # noqa: E402
+import data_editor  # noqa: E402
+from native_editor import NativeEditorSession  # noqa: E402
 
 DEFAULT_MAP = PROJ / "mod" / "coop_melee_exp.SC2Map"
 WEB_ROOT = HERE / "gui" / "visual_editor"
@@ -62,9 +66,13 @@ class VisualEditorSession:
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.current = self.workdir / "working.SC2Map"
         shutil.copyfile(source, self.current)
+        self.source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+        self.source_mtime = source.stat().st_mtime_ns
         self.history: list[dict] = []
         self.index = -1
         self.revision = 0
+        self.synced_revision = 0
+        self.external_pending_sha: str | None = None
         self.preview_path = self.workdir / "preview.png"
         self.preview_revision = -1
         self.generated_acceptance = None
@@ -72,6 +80,7 @@ class VisualEditorSession:
         self.ui_spec = ui_designer.default_spec()
         self.lock = threading.RLock()
         self._push("打开地图")
+        self.synced_revision = self.revision
 
     # ---------- history ----------
     def _push(self, label: str) -> None:
@@ -137,6 +146,59 @@ class VisualEditorSession:
             self.preview_revision = -1
             return self.info()
 
+    # ---------- external sync / reload ----------
+    def _source_sha(self) -> str | None:
+        try:
+            return hashlib.sha256(self.source.read_bytes()).hexdigest()
+        except OSError:
+            return None
+
+    def is_dirty(self) -> bool:
+        with self.lock:
+            return self.revision != self.synced_revision
+
+    def external_sha(self) -> str | None:
+        with self.lock:
+            sha = self._source_sha()
+            if sha is None or sha == self.source_sha:
+                return None
+            return sha
+
+    def reload_from_source(self, label: str = "重新载入外部版本", *,
+                           force: bool = False, with_info: bool = True) -> dict:
+        with self.lock:
+            try:
+                data = self.source.read_bytes()
+            except OSError as exc:
+                raise VisualEditorError(f"源地图不存在或不可读: {self.source} ({exc})")
+            sha = hashlib.sha256(data).hexdigest()
+            if self.is_dirty() and not force:
+                raise VisualEditorError(
+                    "当前有未保存的本地编辑；如需覆盖请使用「重载外部版本」（force=true）")
+            if sha != self.source_sha or self.is_dirty():
+                next_path = self._next_path("reload")
+                next_path.write_bytes(data)
+                self._commit(next_path, label)
+            self.source_sha = sha
+            try:
+                self.source_mtime = self.source.stat().st_mtime_ns
+            except OSError:
+                pass
+            self.external_pending_sha = None
+            self.synced_revision = self.revision
+            self.preview_revision = -1
+            return self.info() if with_info else {}
+
+    def sync_state(self) -> dict:
+        with self.lock:
+            return {
+                "source": str(self.source),
+                "sourceSha": self.source_sha,
+                "revision": self.revision,
+                "dirty": self.is_dirty(),
+                "externalChanged": self.external_sha() is not None,
+            }
+
     # ---------- info / preview ----------
     def info(self) -> dict:
         with self.lock, AgentMapEditor(self.current) as editor:
@@ -154,11 +216,15 @@ class VisualEditorSession:
             except Exception:
                 regions = []
             trigger_calls = []
+            trigger_functions = []
+            trigger_variables = []
             try:
                 trigger_listing = editor.trigger_list()
                 triggers = trigger_listing["triggers"]
                 calls = {call["id"]: call for call in trigger_listing.get("calls", [])}
                 trigger_calls = list(calls.values())
+                trigger_functions = trigger_listing.get("functions", [])
+                trigger_variables = trigger_listing.get("variables", [])
                 for trigger in triggers:
                     name_keys = {"events": "eventNames", "conditions": "conditionNames",
                                  "actions": "actionNames"}
@@ -185,6 +251,7 @@ class VisualEditorSession:
                 validation = editor.validate(self.current)
             except Exception as exc:
                 validation = {"error": f"{type(exc).__name__}: {exc}"}
+            map_script_custom = self._mapscript_is_custom(editor)
             return {
                 "session": self.id,
                 "source": str(self.source),
@@ -199,6 +266,8 @@ class VisualEditorSession:
                 "regions": regions,
                 "triggers": triggers,
                 "triggerCalls": trigger_calls,
+                "triggerFunctions": trigger_functions,
+                "triggerVariables": trigger_variables,
                 "dependencies": dependencies,
                 "members": editor.members,
                 "validation": validation,
@@ -206,6 +275,8 @@ class VisualEditorSession:
                 "generatedAcceptance": self.generated_acceptance,
                 "generatedPlan": self.generated_plan,
                 "uiSpec": self.ui_spec,
+                "mapScriptCustom": map_script_custom,
+                "sync": self.sync_state(),
                 "previewUrl": f"/api/preview.png?rev={self.revision}",
             }
 
@@ -348,6 +419,10 @@ class VisualEditorSession:
 
     # ---------- objects / regions ----------
     def edit_object(self, payload: dict) -> dict:
+        with self.lock:
+            return self._edit_object(payload)
+
+    def _edit_object(self, payload: dict) -> dict:
         action = str(payload.get("action") or "")
         next_path = self._next_path("object")
         with AgentMapEditor(self.current) as editor:
@@ -385,6 +460,10 @@ class VisualEditorSession:
         return self.info()
 
     def edit_region(self, payload: dict) -> dict:
+        with self.lock:
+            return self._edit_region(payload)
+
+    def _edit_region(self, payload: dict) -> dict:
         action = str(payload.get("action") or "")
         next_path = self._next_path("region")
         with AgentMapEditor(self.current) as editor:
@@ -404,61 +483,343 @@ class VisualEditorSession:
         return self.info()
 
     # ---------- triggers ----------
+    @staticmethod
+    def _trigger_literal_types() -> tuple[str, ...]:
+        return ("int", "fixed", "float", "bool", "string", "text")
+
+    @staticmethod
+    def _mapscript_is_custom(editor) -> bool:
+        try:
+            script = editor.read("MapScript.galaxy").decode("utf-8", "replace")
+        except KeyError:
+            return False
+        return "Generated Map Script" not in script[:512]
+
     def trigger_action(self, payload: dict) -> dict:
+        with self.lock:
+            return self._trigger_action(payload)
+
+    def _trigger_action(self, payload: dict) -> dict:
         action = str(payload.get("action") or "")
         trigger_id = str(payload.get("trigger") or "")
         kind = str(payload.get("kind") or "Action")
-        if kind not in ("Action", "Condition"):
+        if action in ("add", "remove") and kind not in ("Action", "Condition"):
             raise VisualEditorError("kind 必须是 Action 或 Condition")
         next_path = self._next_path("trigger")
+        literal_types = self._trigger_literal_types()
+        map_script_mode = str(payload.get("mapScriptMode") or "regenerate")
+        if map_script_mode not in ("regenerate", "xml-only", "overwrite"):
+            raise VisualEditorError(
+                "mapScriptMode 必须是 regenerate / xml-only / overwrite")
+        regenerate = map_script_mode != "xml-only"
+        allow_custom_mapscript = map_script_mode == "overwrite"
+        mode_suffix = ("（仅触发器 XML）" if map_script_mode == "xml-only"
+                       else "（覆盖 MapScript）" if map_script_mode == "overwrite" else "")
         with AgentMapEditor(self.current) as editor:
-            if action == "add":
-                function = str(payload.get("function") or "")
-                if not function:
+            if map_script_mode == "regenerate" and self._mapscript_is_custom(editor):
+                raise VisualEditorError(
+                    "当前地图的 MapScript.galaxy 是自定义脚本（非生成的触发器脚本），"
+                    "不能按触发器自动重新生成；请在触发器面板选择「仅修改触发器 XML（不重生成）」，"
+                    "或显式选择「覆盖并重生成 MapScript」。")
+            listing = editor.trigger_list()
+            triggers_by_id = {item["id"]: item for item in listing["triggers"]}
+            variables_by_id = {item["id"]: item for item in listing["variables"]}
+            functions = listing["functions"]
+            calls_by_id = {item["id"]: item for item in listing["calls"]}
+
+            def new_id(existing: set[str]) -> str:
+                while True:
+                    candidate = secrets.token_hex(4).upper()
+                    if candidate not in existing:
+                        return candidate
+
+            def resolve_node_function(node_kind: str, source_payload: dict) -> dict:
+                function_name = str(source_payload.get("function") or "").strip()
+                source = str(source_payload.get("source") or "")
+                if not function_name:
                     raise VisualEditorError("缺少函数名")
+                if source != "custom":
+                    matches = [dict(item, function_id=fid)
+                               for fid, item in _native_api()["functions"].items()
+                               if item.get("name") == function_name
+                               and not item.get("event")]
+                    if len(matches) == 1:
+                        spec = matches[0]
+                        if node_kind == "Condition" and spec.get("return_type") != "bool":
+                            raise VisualEditorError(f"条件函数必须返回 bool: {function_name}")
+                        if node_kind == "Action" and spec.get("return_type") != "void":
+                            raise VisualEditorError(f"动作函数必须返回 void: {function_name}")
+                        params = []
+                        for raw in spec.get("parameters") or []:
+                            parts = str(raw).split(" ")
+                            params.append({
+                                "name": " ".join(parts[1:]) or "param",
+                                "type": parts[0],
+                            })
+                        return {
+                            "library": "Ntve", "function_id": spec["function_id"],
+                            "name": spec["name"], "display": spec["name"],
+                            "params": params, "return_type": spec.get("return_type"),
+                            "event": False, "source": "native",
+                        }
+                    if matches or source == "native":
+                        raise VisualEditorError(f"原生函数无法唯一匹配: {function_name}")
+                local = next((item for item in functions
+                              if item["name"] == function_name or item["id"] == function_name), None)
+                if local is None:
+                    if source == "custom":
+                        raise VisualEditorError(f"自定义函数不存在: {function_name}")
+                    raise VisualEditorError(f"原生函数无法唯一匹配: {function_name}")
+                return_type = "void" if local["kind"] == "Action" else local.get("return_type")
+                if node_kind == "Condition" and return_type != "bool":
+                    raise VisualEditorError(f"条件函数必须返回 bool: {local['name']}")
+                if node_kind == "Action" and return_type != "void":
+                    raise VisualEditorError(f"动作函数必须返回 void: {local['name']}")
+                return {
+                    "library": None, "function_id": local["id"],
+                    "name": local["name"], "display": local["name"],
+                    "params": [{"id": p.get("id"), "name": p.get("name") or "param",
+                                "type": p.get("type") or "int"}
+                               for p in local.get("parameters") or []],
+                    "return_type": return_type, "event": False, "source": "custom",
+                }
+
+            def resolve_event_function(source_payload: dict) -> dict:
+                function_name = str(source_payload.get("event") or "").strip()
+                if not function_name:
+                    return {}
                 matches = [dict(item, function_id=fid)
                            for fid, item in _native_api()["functions"].items()
-                           if item.get("name") == function and not item.get("event")]
+                           if item.get("name") == function_name and item.get("event")]
                 if len(matches) != 1:
-                    raise VisualEditorError(f"原生函数无法唯一匹配: {function}")
+                    raise VisualEditorError(f"原生事件函数无法唯一匹配: {function_name}")
                 spec = matches[0]
-                if kind == "Condition" and spec.get("return_type") != "bool":
-                    raise VisualEditorError(f"条件函数必须返回 bool: {function}")
-                if kind == "Action" and spec.get("return_type") != "void":
-                    raise VisualEditorError(f"动作函数必须返回 void: {function}")
-                call_id = secrets.token_hex(4).upper()
-                operations = [{"op": "add_call", "id": call_id, "function": function}]
-                values = payload.get("parameters") or []
-                spec_params = spec.get("parameters") or []
-                if len(values) != len(spec_params):
+                params = []
+                for raw in spec.get("parameters") or []:
+                    parts = str(raw).split(" ")
+                    params.append({"name": " ".join(parts[1:]) or "param",
+                                   "type": parts[0]})
+                return {
+                    "library": "Ntve", "function_id": spec["function_id"],
+                    "name": spec["name"], "display": spec["name"],
+                    "params": params, "return_type": "void", "event": True,
+                    "source": "native",
+                }
+
+            def build_param_operations(call_id: str, fn: dict,
+                                       values_payload, expressions_payload) -> list[dict]:
+                values = list(values_payload or [])
+                expressions = list(expressions_payload or [])
+                params = fn["params"]
+                if len(values) != len(params) and len(expressions) != len(params):
                     raise VisualEditorError(
-                        f"{function} 需要 {len(spec_params)} 个参数，实际 {len(values)}")
-                for index, value in enumerate(values):
-                    param_type = str(spec_params[index]).split()[0]
-                    if param_type not in ("int", "fixed", "float", "bool", "string", "text"):
-                        raise VisualEditorError(
-                            f"当前 UI 不支持参数类型 {param_type} ({spec_params[index]})")
+                        f"{fn['display']} 需要 {len(params)} 个参数，实际 {len(values)}")
+                operations = []
+                for index, param in enumerate(params):
+                    expression = expressions[index] if index < len(expressions) else None
+                    op = {
+                        "op": "add_parameter",
+                        "id": secrets.token_hex(4).upper(),
+                        "call": call_id,
+                        "parameter_index": index,
+                    }
+                    if fn.get("library"):
+                        op["library"] = fn["library"]
+                    if isinstance(expression, dict) and expression.get("kind"):
+                        expr_kind = str(expression.get("kind"))
+                        expr_id = str(expression.get("id") or "")
+                        if expr_kind == "variable":
+                            if expr_id not in variables_by_id:
+                                raise VisualEditorError(f"变量不存在: {expr_id}")
+                            op["expression"] = {"kind": "variable", "id": expr_id}
+                        elif expr_kind == "trigger":
+                            if expr_id not in triggers_by_id:
+                                raise VisualEditorError(f"触发器不存在: {expr_id}")
+                            op["expression"] = {"kind": "trigger", "id": expr_id}
+                        elif expr_kind == "preset":
+                            if not expr_id:
+                                raise VisualEditorError("预设引缺少 id")
+                            expr = {"kind": "preset", "id": expr_id}
+                            if expression.get("library"):
+                                expr["library"] = str(expression["library"])
+                            op["expression"] = expr
+                        elif expr_kind == "function_call":
+                            if expr_id not in calls_by_id:
+                                raise VisualEditorError(f"表达式 FunctionCall 不存在: {expr_id}")
+                            op["expression"] = {"kind": "function_call", "id": expr_id}
+                        elif expr_kind == "parameter":
+                            op["expression"] = {"kind": "parameter", "id": expr_id}
+                        else:
+                            raise VisualEditorError(f"不支持的参数引用类型: {expr_kind}")
+                    else:
+                        param_type = str(param["type"])
+                        if param_type not in literal_types:
+                            raise VisualEditorError(
+                                f"当前 UI 不支持字面量参数类型 {param_type} ({param['name']})；"
+                                "可改用变量/触发器引用或自定义函数")
+                        if index >= len(values) or values[index] is None:
+                            raise VisualEditorError(
+                                f"{fn['display']} 第 {index + 1} 个参数缺少字面量值")
+                        op["value"] = str(values[index])
+                        op["value_type"] = param_type
+                    operations.append(op)
+                return operations
+
+            def apply_plan(operations: list[dict], label: str) -> str:
+                editor.apply_trigger_plan(
+                    {"operations": operations}, next_path,
+                    regenerate=regenerate,
+                    allow_custom_mapscript=allow_custom_mapscript)
+                return label + mode_suffix
+
+            if action == "add":
+                fn = resolve_node_function(kind, payload)
+                call_id = new_id(set(calls_by_id))
+                operations = [{"op": "add_call", "id": call_id,
+                               "function": fn["name"], **({"library": fn["library"]}
+                                                           if fn.get("library") else {})}]
+                if fn["source"] == "custom":
+                    operations[0] = {"op": "add_call", "id": call_id,
+                                     "function_id": fn["function_id"]}
+                operations.extend(build_param_operations(
+                    call_id, fn, payload.get("parameters"),
+                    payload.get("parameterExpressions")))
+                operations.append({"op": "add_ref", "trigger": trigger_id,
+                                   "call": call_id, "kind": kind})
+                label = apply_plan(
+                    operations,
+                    f"添加触发器{'条件' if kind == 'Condition' else '动作'} {fn['display']}")
+            elif action == "remove":
+                call_id = str(payload.get("call") or "")
+                label = apply_plan(
+                    [{"op": "remove_ref", "trigger": trigger_id, "call": call_id,
+                      "kind": kind},
+                     {"op": "remove_call", "id": call_id}],
+                    f"删除触发器{'条件' if kind == 'Condition' else '动作'} {call_id}")
+            elif action == "add_trigger":
+                name = str(payload.get("name") or "").strip()
+                if not name:
+                    raise VisualEditorError("触发器名称不能为空")
+                new_trigger_id = new_id(set(triggers_by_id))
+                operations = []
+                events = []
+                event_fn = resolve_event_function(payload)
+                if event_fn:
+                    event_call_id = new_id(set(calls_by_id))
+                    operations.append({"op": "add_call", "id": event_call_id,
+                                       "function": event_fn["name"],
+                                       "library": event_fn["library"]})
+                    operations.extend(build_param_operations(
+                        event_call_id, event_fn, payload.get("eventParameters"),
+                        payload.get("eventExpressions")))
+                    events.append(event_call_id)
+                operations.append({"op": "add_trigger", "id": new_trigger_id,
+                                   "events": events, "conditions": [], "actions": []})
+                operations.append({"op": "set_name", "element_type": "Trigger",
+                                   "id": new_trigger_id, "name": name})
+                label = apply_plan(operations, f"新建触发器 {name}")
+            elif action == "rename_trigger":
+                name = str(payload.get("name") or "").strip()
+                if not name:
+                    raise VisualEditorError("触发器名称不能为空")
+                if trigger_id not in triggers_by_id:
+                    raise VisualEditorError(f"触发器不存在: {trigger_id}")
+                label = apply_plan(
+                    [{"op": "set_name", "element_type": "Trigger",
+                      "id": trigger_id, "name": name}],
+                    f"触发器改名 {name}")
+            elif action == "remove_trigger":
+                if trigger_id not in triggers_by_id:
+                    raise VisualEditorError(f"触发器不存在: {trigger_id}")
+                label = apply_plan([{"op": "remove_trigger", "id": trigger_id}],
+                                   f"删除触发器 {trigger_id}")
+            elif action == "add_variable":
+                name = str(payload.get("name") or "").strip()
+                variable_type = str(payload.get("type") or "int").strip()
+                scope = str(payload.get("scope") or "global")
+                if not name or not re.fullmatch(r"[A-Za-z_]\w*", variable_type):
+                    raise VisualEditorError("变量名称或类型无效")
+                if scope not in ("global", "local"):
+                    raise VisualEditorError("变量作用域必须是 global 或 local")
+                op = {"op": "add_variable", "name": name, "type": variable_type,
+                      "scope": scope}
+                if scope == "local":
+                    owner = str(payload.get("owner") or "")
+                    if owner not in triggers_by_id and owner not in {
+                            fn["id"] for fn in functions}:
+                        raise VisualEditorError(f"局部变量所属触发器/函数不存在: {owner}")
+                    op["owner_type"] = "FunctionDef" if owner not in triggers_by_id else "Trigger"
+                    op["owner"] = owner
+                initial = payload.get("initial")
+                if isinstance(initial, str):
+                    initial = {"value": initial} if initial != "" else None
+                if isinstance(initial, dict) and initial:
+                    op["initial"] = initial
+                label = apply_plan([op], f"添加变量 {name}")
+            elif action == "remove_variable":
+                variable_id = str(payload.get("variable") or "")
+                if variable_id not in variables_by_id:
+                    raise VisualEditorError(f"变量不存在: {variable_id}")
+                label = apply_plan([{"op": "remove_variable", "id": variable_id}],
+                                   f"删除变量 {variables_by_id[variable_id].get('name') or variable_id}")
+            elif action == "add_function":
+                name = str(payload.get("name") or "").strip()
+                function_kind = str(payload.get("kind") or "Action")
+                if not name:
+                    raise VisualEditorError("自定义函数名称不能为空")
+                if function_kind not in ("Action", "Function"):
+                    raise VisualEditorError("自定义函数 kind 必须是 Action 或 Function")
+                return_type = str(payload.get("return_type") or "void") \
+                    if function_kind == "Function" else "void"
+                if function_kind == "Function" and return_type != "void" \
+                        and return_type not in literal_types:
+                    raise VisualEditorError(f"当前 UI 不支持函数返回类型: {return_type}")
+                params = []
+                for item in payload.get("parameters") or []:
+                    if not isinstance(item, dict):
+                        raise VisualEditorError("函数参数必须是 {name,type} 对象")
+                    pname = str(item.get("name") or "").strip()
+                    ptype = str(item.get("type") or "").strip()
+                    if not re.fullmatch(r"[A-Za-z_]\w*", pname) \
+                            or not re.fullmatch(r"[A-Za-z_]\w*", ptype):
+                        raise VisualEditorError(f"函数参数无效: {pname}:{ptype}")
+                    params.append({"name": pname, "type": ptype})
+                body = [str(item) for item in (payload.get("body") or []) if str(item)]
+                for call_id in body:
+                    if call_id not in calls_by_id:
+                        raise VisualEditorError(f"函数体 FunctionCall 不存在: {call_id}")
+                operations = []
+                if function_kind == "Function" and return_type != "void":
+                    return_call_id = new_id(set(calls_by_id))
+                    operations.append({"op": "add_call", "id": return_call_id,
+                                       "library": "Ntve", "function_id": "00000097"})
+                    return_value = payload.get("return_value")
+                    if return_value is None or str(return_value) == "":
+                        return_value = {"bool": "false", "fixed": "0.0", "float": "0.0",
+                                        "int": "0", "string": '""', "text": '""'}.get(
+                                            return_type, "0")
                     operations.append({
                         "op": "add_parameter",
                         "id": secrets.token_hex(4).upper(),
-                        "call": call_id, "library": "Ntve",
-                        "parameter_index": index,
-                        "value": str(value), "value_type": param_type,
+                        "call": return_call_id, "library": "Ntve",
+                        "parameter_id": "00000097",
+                        "value": str(return_value), "value_type": return_type,
                     })
-                operations.append({"op": "add_ref", "trigger": trigger_id,
-                                   "call": call_id, "kind": kind})
-                editor.apply_trigger_plan({"operations": operations}, next_path,
-                                          regenerate=True)
-                label = f"添加触发器{'条件' if kind == 'Condition' else '动作'} {function}"
-            elif action == "remove":
-                call_id = str(payload.get("call") or "")
-                plan = {"operations": [
-                    {"op": "remove_ref", "trigger": trigger_id, "call": call_id,
-                     "kind": kind},
-                    {"op": "remove_call", "id": call_id},
-                ]}
-                editor.apply_trigger_plan(plan, next_path, regenerate=True)
-                label = f"删除触发器{'条件' if kind == 'Condition' else '动作'} {call_id}"
+                    if return_call_id not in body:
+                        body.append(return_call_id)
+                function_id = new_id({fn["id"] for fn in functions})
+                operations.append({
+                    "op": "add_function", "id": function_id, "name": name,
+                    "kind": function_kind, "return_type": return_type,
+                    "parameters": params, "body": body,
+                })
+                label = apply_plan(operations, f"新建自定义函数 {name}")
+            elif action == "remove_function":
+                function_id = str(payload.get("function") or "")
+                if function_id not in {fn["id"] for fn in functions}:
+                    raise VisualEditorError(f"自定义函数不存在: {function_id}")
+                label = apply_plan([{"op": "remove_function", "id": function_id}],
+                                   f"删除自定义函数 {function_id}")
             else:
                 raise VisualEditorError(f"未知触发器操作: {action}")
         self._commit(next_path, label)
@@ -470,12 +831,16 @@ class VisualEditorSession:
         rows = []
         query = str(query or "").lower()
         for fid, item in _native_api()["functions"].items():
-            if item.get("event"):
-                continue
-            if kind == "action" and item.get("return_type") != "void":
-                continue
-            if kind == "condition" and item.get("return_type") != "bool":
-                continue
+            if kind == "event":
+                if not item.get("event"):
+                    continue
+            else:
+                if item.get("event"):
+                    continue
+                if kind == "action" and item.get("return_type") != "void":
+                    continue
+                if kind == "condition" and item.get("return_type") != "bool":
+                    continue
             name = item.get("name") or ""
             if query and query not in name.lower():
                 continue
@@ -555,6 +920,10 @@ class VisualEditorSession:
 
     # ---------- save ----------
     def save_as(self, out_path: str | os.PathLike[str], *, force: bool = False) -> dict:
+        with self.lock:
+            return self._save_as(out_path, force=force)
+
+    def _save_as(self, out_path: str | os.PathLike[str], *, force: bool = False) -> dict:
         out = Path(out_path)
         if not out.is_absolute():
             out = (PROJ / out).resolve()
@@ -569,7 +938,65 @@ class VisualEditorSession:
         return {"output": str(out), "validation": validation,
                 "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}
 
+    # ---------- GameData Catalog / Assets ----------
+    def data_info(self) -> dict:
+        with self.lock, AgentMapEditor(self.current) as editor:
+            return data_editor.build_data_panel(editor)
+
+    def data_record(self, payload: dict) -> dict:
+        with self.lock, AgentMapEditor(self.current) as editor:
+            return data_editor.describe_record(
+                editor, payload.get("member") or "",
+                payload.get("tag") or "", payload.get("id") or "")
+
+    def data_raw(self, payload: dict) -> dict:
+        with self.lock, AgentMapEditor(self.current) as editor:
+            return data_editor.raw_catalog(editor, payload.get("member") or "")
+
+    def data_edit(self, payload: dict) -> dict:
+        with self.lock:
+            next_path = self._next_path("data")
+            with AgentMapEditor(self.current) as editor:
+                label = data_editor.apply_catalog_edit(editor, payload, next_path)
+            self._commit(next_path, label)
+            self.preview_revision = -1
+            return self.info()
+
+    def assets_info(self) -> dict:
+        with self.lock, AgentMapEditor(self.current) as editor:
+            return data_editor.list_assets(editor)
+
+    def asset_raw(self, name: str) -> tuple[str, bytes]:
+        with self.lock, AgentMapEditor(self.current) as editor:
+            return data_editor.read_asset(editor, name)
+
+    def asset_preview(self, name: str) -> bytes:
+        with self.lock, AgentMapEditor(self.current) as editor:
+            return data_editor.preview_png(editor, name)
+
+    def asset_action(self, payload: dict) -> dict:
+        action = str(payload.get("action") or "")
+        with self.lock:
+            next_path = self._next_path("asset")
+            with AgentMapEditor(self.current) as editor:
+                if action == "import":
+                    result = data_editor.import_asset(editor, payload, next_path)
+                elif action == "delete":
+                    result = data_editor.delete_asset(editor, payload, next_path)
+                elif action == "rename":
+                    result = data_editor.rename_asset(editor, payload, next_path)
+                elif action == "generate_wav":
+                    result = data_editor.generate_wav(editor, payload, next_path)
+                else:
+                    raise VisualEditorError(f"未知资产操作: {action}")
+            self._commit(next_path, result["label"])
+            return self.info()
+
     def update_metadata(self, payload: dict) -> dict:
+        with self.lock:
+            return self._update_metadata(payload)
+
+    def _update_metadata(self, payload: dict) -> dict:
         fields = {}
         for key in ("name", "author", "description"):
             if payload.get(key) is not None:
@@ -639,6 +1066,132 @@ class SessionStore:
     def __init__(self):
         self.session: VisualEditorSession | None = None
         self.lock = threading.RLock()
+        self.events: list[dict] = []
+        self.watcher: threading.Thread | None = None
+        self._watcher_stop = False
+
+    # ---------- livestream sync: MCP notify / file watch ----------
+    def _event(self, tool: str, path: str, status: str, message: str) -> dict:
+        event = {
+            "id": secrets.token_hex(5),
+            "time": time.strftime("%H:%M:%S"),
+            "tool": tool,
+            "path": path,
+            "status": status,
+            "message": message,
+        }
+        self.events.append(event)
+        if len(self.events) > 60:
+            self.events = self.events[-60:]
+        return event
+
+    @staticmethod
+    def _resolve(path_raw: str | os.PathLike[str]) -> Path:
+        path = Path(str(path_raw).strip())
+        if not path.is_absolute():
+            path = (PROJ / path).resolve()
+        return path
+
+    def notify(self, payload: dict) -> dict:
+        tool = str(payload.get("tool") or "mcp").strip() or "mcp"
+        raw_path = payload.get("path") or payload.get("output") or ""
+        if not raw_path:
+            raise VisualEditorError("缺少 path/output")
+        path = self._resolve(raw_path)
+        summary = str(payload.get("summary") or "")
+        with self.lock:
+            session = self.session
+            if session is not None and path == session.source:
+                if session.external_sha() is not None:
+                    if session.is_dirty():
+                        event = self._event(
+                            tool, str(path), "pending",
+                            f"MCP 已更新 {path.name}，但网页有未保存的本地编辑；"
+                            "点击「重载外部版本」载入（会覆盖当前编辑，可用撤销找回）")
+                    else:
+                        session.reload_from_source(f"MCP 更新（{tool}）", with_info=False)
+                        event = self._event(
+                            tool, str(path), "applied",
+                            f"MCP 已更新 {path.name}，网页已自动重载")
+                else:
+                    event = self._event(
+                        tool, str(path), "applied",
+                        f"MCP 完成（{tool}），地图内容无变化")
+                event["summary"] = summary
+                return {"ok": True, "event": dict(event), "info": None}
+            exists = path.is_file()
+            message = (f"MCP 通过 {tool} 生成了新地图 {path.name}；点击「打开」载入"
+                       if exists else
+                       f"MCP 通过 {tool} 通知了 {path.name}，但文件尚不存在；请确认输出路径")
+            event = self._event(tool, str(path), "available" if exists else "info", message)
+            event["summary"] = summary
+            return {"ok": True, "event": dict(event), "info": None}
+
+    def sync(self) -> dict:
+        with self.lock:
+            session = self.session
+            reloaded = False
+            external_changed = False
+            if session is not None:
+                sha = session.external_sha()
+                if sha is not None:
+                    if session.is_dirty():
+                        external_changed = True
+                        if session.external_pending_sha != sha:
+                            session.external_pending_sha = sha
+                            event = self._event(
+                                "file-watch", str(session.source), "pending",
+                                f"检测到源地图 {session.source.name} 被外部修改；"
+                                "网页有未保存的本地编辑，点击「重载外部版本」载入"
+                                "（会覆盖当前编辑，可用撤销找回）")
+                            event["path"] = str(session.source)
+                    else:
+                        session.reload_from_source("外部更新（文件监听）", with_info=False)
+                        reloaded = True
+                        event = self._event(
+                            "file-watch", str(session.source), "applied",
+                            f"检测到外部更新 {session.source.name}，已自动重载")
+                        event["path"] = str(session.source)
+            if session is None:
+                return {
+                    "session": None, "source": None, "revision": 0,
+                    "dirty": False, "externalChanged": False, "reloaded": False,
+                    "events": [dict(item) for item in self.events[-20:]],
+                }
+            return {
+                "session": session.id,
+                "source": str(session.source),
+                "revision": session.revision,
+                "dirty": session.is_dirty(),
+                "externalChanged": external_changed,
+                "reloaded": reloaded,
+                "events": [dict(item) for item in self.events[-20:]],
+            }
+
+    def reload(self, force: bool = False) -> dict:
+        with self.lock:
+            return self.get().reload_from_source("重新载入外部版本", force=force)
+
+    def start_watcher(self, interval: float = 1.0) -> None:
+        with self.lock:
+            if self.watcher is not None and self.watcher.is_alive():
+                return
+            self._watcher_stop = False
+
+            def loop() -> None:
+                while not self._watcher_stop:
+                    try:
+                        self.sync()
+                    except Exception:
+                        pass
+                    time.sleep(interval)
+
+            self.watcher = threading.Thread(target=loop, name="sc2ve-source-watch",
+                                            daemon=True)
+            self.watcher.start()
+
+    def stop_watcher(self) -> None:
+        self._watcher_stop = True
 
     def open(self, path: str | os.PathLike[str]) -> VisualEditorSession:
         with self.lock:
@@ -696,6 +1249,7 @@ class SessionStore:
 
 STORE = SessionStore()
 JOBS = JobManager()
+NATIVE = NativeEditorSession(BUILD_ROOT)
 
 
 def _json_response(handler, payload: dict, status: int = 200) -> None:
@@ -730,13 +1284,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/style.css":
                 return self._serve_file(WEB_ROOT / "style.css", "text/css; charset=utf-8")
             if path == "/api/health":
-                return _json_response(self, {"ok": True, "version": "1.61.0"})
+                return _json_response(self, {"ok": True, "version": "1.66.0"})
             if path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()
                 return
             if path == "/api/info":
                 return _json_response(self, STORE.get().info())
+            if path == "/api/sync":
+                return _json_response(self, STORE.sync())
             if path == "/api/preview.png":
                 data = STORE.get().preview_bytes()
                 self.send_response(200)
@@ -747,6 +1303,55 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/ui":
                 return _json_response(self, STORE.get().ui_preview())
+            if path == "/api/native/status":
+                return _json_response(self, NATIVE.status())
+            if path == "/api/native.png":
+                data = NATIVE.capture()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if path == "/api/logic":
+                with AgentMapEditor(STORE.get().current) as editor:
+                    return _json_response(self, logic_graph.build_logic_graph(editor))
+            if path == "/api/data":
+                return _json_response(self, STORE.get().data_info())
+            if path == "/api/data/record":
+                query = urllib.parse.parse_qs(parsed.query)
+                return _json_response(self, STORE.get().data_record({
+                    "member": (query.get("member") or [""])[0],
+                    "tag": (query.get("tag") or [""])[0],
+                    "id": (query.get("id") or [""])[0],
+                }))
+            if path == "/api/data/raw":
+                query = urllib.parse.parse_qs(parsed.query)
+                return _json_response(self, STORE.get().data_raw({
+                    "member": (query.get("member") or [""])[0],
+                }))
+            if path == "/api/assets":
+                return _json_response(self, STORE.get().assets_info())
+            if path in ("/api/asset/raw", "/api/asset/preview"):
+                query = urllib.parse.parse_qs(parsed.query)
+                name = (query.get("name") or [""])[0]
+                if path == "/api/asset/raw":
+                    member, data = STORE.get().asset_raw(name)
+                    content_type = mimetypes.guess_type(member)[0] \
+                        or "application/octet-stream"
+                    if member.lower().endswith(".m3"):
+                        content_type = "application/octet-stream"
+                else:
+                    data = STORE.get().asset_preview(name)
+                    content_type = "image/png"
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path == "/api/native/actions":
                 return _json_response(self, {"actions": VisualEditorSession.native_actions()})
             if path == "/api/native/search":
@@ -797,6 +1402,10 @@ class Handler(BaseHTTPRequestHandler):
                     payload.get("out") or "", force=bool(payload.get("force"))))
             if path == "/api/metadata":
                 return _json_response(self, STORE.get().update_metadata(payload))
+            if path == "/api/data/edit":
+                return _json_response(self, STORE.get().data_edit(payload))
+            if path == "/api/asset/action":
+                return _json_response(self, STORE.get().asset_action(payload))
             if path == "/api/trigger/action":
                 return _json_response(self, STORE.get().trigger_action(payload))
             if path == "/api/ui/preview":
@@ -808,6 +1417,16 @@ class Handler(BaseHTTPRequestHandler):
                 return _json_response(self, STORE.get().compile_map(payload))
             if path == "/api/verify":
                 return _json_response(self, JOBS.start_verify(STORE.get(), payload))
+            if path == "/api/native/open":
+                return _json_response(self, NATIVE.open(STORE.get().current,
+                                   editor_path=payload.get("editor") or None,
+                                   uid=payload.get("uid") or "s2_cn"))
+            if path == "/api/native/close":
+                return _json_response(self, NATIVE.close())
+            if path == "/api/reload":
+                return _json_response(self, STORE.reload(bool(payload.get("force"))))
+            if path == "/api/mcp/notify":
+                return _json_response(self, STORE.notify(payload))
             raise VisualEditorError(f"未知路径: {path}")
         except Exception as exc:
             _error(self, exc)
@@ -827,9 +1446,11 @@ def serve(map_path: str | os.PathLike[str] | None = None, host: str = "127.0.0.1
           port: int = 8765, open_browser: bool = True) -> None:
     if map_path:
         STORE.open(map_path)
+    STORE.start_watcher(1.0)
     httpd = ThreadingHTTPServer((host, port), Handler)
     url = f"http://{host}:{port}/"
-    print(json.dumps({"url": url, "map": str(STORE.session.source) if STORE.session else None},
+    print(json.dumps({"url": url, "map": str(STORE.session.source) if STORE.session else None,
+                      "sync": "file-watch+http-notify"},
                      ensure_ascii=False))
     if open_browser:
         import webbrowser
@@ -839,7 +1460,13 @@ def serve(map_path: str | os.PathLike[str] | None = None, host: str = "127.0.0.1
     except KeyboardInterrupt:
         pass
     finally:
+        STORE.stop_watcher()
         httpd.server_close()
+        try:
+            if NATIVE.status().get("running"):
+                NATIVE.close()
+        except Exception:
+            pass
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -938,3 +938,93 @@ python -m analysis.atmosphere apply <map> <out> --preset char-detail \
 - 设计、spec 与证据见 `references/coop-commander-vesper.md`；全量回归 **195/195**；
   版本 **1.61.0**。
 - UI/触发器五竞品对照见 `references/ui-trigger-benchmark-2026-12-28.md`。
+
+**原生编辑器实时画面 + 单位/游戏逻辑图（v1.62.0，2026-12-28）**：
+
+- 新增 `analysis/logic_graph.py` 与 `GET /api/logic`：解析地图
+  `Base.SC2Data\GameData\*.xml` 的 Catalog，输出
+  `单位 → 技能 → 效果 → Behavior → Actor → Button/Upgrade/UserData` 分层图
+  （节点字段、引用边、外链缺失统计）；编辑器新增 **逻辑图** 对话框（搜索高亮、
+  点击节点看字段、SVG 布局）。实测 Vesper 合作地图 135 节点 / 167 条引用。
+- 新增 `analysis/native_editor.py` 与 `/api/native/{open,status,close,png}`：
+  **原生编辑器** 对话框启动真实 `SC2Editor_x64.exe` 打开当前工作副本快照
+  （复制到 `Maps/Test/VibeNative_*` 以复用本地 CASC 依赖），
+  `PrintWindow` 抓编辑器界面 + 对子窗口 `GfxViewClass` 做窗口 DC `BitBlt`
+  合成真实 3D 视口，不抢占焦点、被遮挡也能抓；支持关闭/重载快照/定时刷新。
+  若编辑器弹出 `Downloading Data`（缺少依赖需大体积下载）会自动取消并提示。
+- 原生编辑器打开的是**快照副本**，编辑器里的改动不自动回写；重载按钮可重新
+  加载当前地图。逻辑图在每次打开时从当前工作副本重新提取。
+- 证据：`build/visual_editor/cn_v9_logic_graph.png`、
+  `build/visual_editor/cn_v9_native_editor.png`、
+  `build/visual_editor/native_composite.png`；新增逻辑图/原生会话单测；
+  版本 **1.62.0**；全量回归 **197/197**（`build/visual_editor/full_tests_197.out`）。
+
+**MCP→网页编辑器实时同步（v1.63.0，2026-12-29）**：
+
+- MCP 插件 `sc2_vibe_apply` / `sc2_vibe_run` 写图成功后主动 POST
+  `/api/mcp/notify` 通知正在运行的本地可视化编辑器（`SC2_VIBE_EDITOR_URL`，
+  默认 `http://127.0.0.1:8765`；dry-run 不通知；编辑器未运行静默跳过，结果写
+  `editorSync`）。
+- 可视化编辑器新增 `GET /api/sync`、`POST /api/reload`、`POST /api/mcp/notify`
+  与源地图文件监听线程（1s）：当前打开的就是被改的地图且网页无本地未保存编辑时
+  **自动重载**并 toast；网页有本地编辑时弹出横幅「重载外部版本 / 忽略」（强制重载
+  可撤销找回）；MCP 生成另一张新图时提示「打开新地图」；顶栏显示「实时同步」状态。
+- 证据：`build/visual_editor/sync_e2e_result.json`（文件监听自动重载、MCP 推送
+  `notified=true`、脏冲突 pending→force reload、新地图 available）；
+  `build/visual_editor/sync_ui_result.json` + `sync_ui_auto.png` / `sync_ui_pending.png`
+  / `sync_ui_reloaded.png`（Edge headless 真实页面，0 console error）；
+  新增 4 项单测；版本 **1.63.0**。
+
+**触发器图增强（v1.64.0，2026-12-29）**：
+
+- 触发器面板新增新建（可选无参初始事件，默认 MapInit）、检查器内改名/删除；
+  新增「变量/函数」弹窗管理全局/局部变量与自定义 FunctionDef（Action/Function，
+  Function 自动生成 Return；可勾选函数体调用）。
+- 节点参数支持字面量 / 变量引用 / 触发器引用；节点来源支持原生函数与自定义函数。
+  `editor_agent.trigger_list()` 暴露变量作用域/所属、参数表达式与本地 FunctionDef
+  调用名；`apply_trigger_plan` 新增本地 FunctionDef 参数解析。
+- 增强节点图：显示参数解析（如 `AgentHeal(变量:Counter)`）、自定义函数与变量区，
+  支持搜索高亮与点击任意触发器/节点定位到检查器。
+- 修复：Session 编辑入口（trigger/object/region/metadata/save）加会话锁，避免
+  `/api/info` 并发读取时 Windows `os.replace` 的 `WinError 5`；前端轮询在编辑期间
+  跳过重复刷新避免打断输入。
+- 证据：`build/visual_editor/trigger_ui_result.json`（Edge headless 全流程 0 error，
+  mapscript ok）、`trigger_graph_enhanced.png`、`trigger_lib_dialog.png`；
+  新增 2 项触发器单测；版本 **1.64.0**。
+
+**数据/资产编辑面板（v1.65.0，2026-12-29）**：
+
+- 新增 `analysis/data_editor.py` 与 `GET /api/data`、`GET /api/data/record`、
+  `GET /api/data/raw`、`POST /api/data/edit`：浏览地图 `GameData\*.xml` Catalog
+  记录；查看/编辑叶子字段 `value` 或文本、加字段（Tag/Index/属性/父路径）、删字段、
+  克隆/删除/新建记录、整份 Catalog XML 替换（写回沿用 `apply_plan` 校验与 MPQ 事务）。
+- 新增 `GET /api/assets`、`/api/asset/raw`、`/api/asset/preview`、
+  `POST /api/asset/action`：列出 `Assets\` 资产，扫描 Catalog/Preload 引用；
+  导入本地文件或 base64（限 Models/Portraits/Textures/Sounds，64MB 上限，拒绝路径穿越）、
+  图片预览（DDS/PNG/JPG/WEBP 经 Pillow 转 PNG）、音频 `<audio>` 播放、
+  重命名/删除、一键生成提示音 WAV（复用 `custom_unit_editor._beep_wav`）。
+- 顶部新增「数据/资产」按钮与对话框：Catalog 与 Assets 双标签页；命令面板可直达。
+- 证据：`build/visual_editor/data_ui_result.json`（Edge headless 全流程 0 error，
+  ButtonData ok，13 步历史含字段/记录/XML/资产操作）、`data_panel_catalog.png`、
+  `data_panel_assets.png`；新增 2 项数据/资产单测；版本 **1.65.0**。
+
+**P0 加固：自定义 MapScript 模式 + 资产引用保护 + 真机两轮验收（v1.66.0，2026-12-29）**：
+
+- **自定义 MapScript 提示/选项**：`info()` 新增 `mapScriptCustom`；触发器面板新增
+  `MapScript 模式`（`regenerate` 自动重生成 / `xml-only` 仅改触发器 XML /
+  `overwrite` 覆盖并重生成）。自定义脚本地图默认切到 `xml-only` 并给出说明；
+  默认 `regenerate` 会返回明确中文错误；`overwrite` 需显式选择并把
+  `allow_custom_mapscript` 传入 `apply_trigger_plan`/`_render_mapscript`
+  （历史可撤销，原图不变）。
+- **资产引用联动保护**：`delete_asset` 发现 Catalog/Preload 引用时拒绝（报错列出引用），
+  前端二次确认后传 `force=true` 强制删除；`rename_asset` 默认 `updateRefs=true`
+  同步改写 Catalog/Preload 中的旧路径引用（前端提供开关，默认勾选），历史标签显示
+  「同步引用 N 处」。
+- **真机两轮验收**：在 Vesper 副本上同时做 Catalog 加字段（`AgentCoopMengskStrikeButton.Tooltip`）、
+  导入 WAV 资产 `Assets\Sounds\p0_verify_tone.wav`、自定义 MapScript 下 `xml-only`
+  加变量 `P0VerifyFlag`，然后 `vibe_editor.py verify --bank VibeCoopCommander --tries 2`
+  实测 **passed=True / two_loads=True / 两次均“已进图” / Bank 两次均找到且新鲜**。
+- 证据：`build/visual_editor/p0_trigger_ui_result.json`、
+  `p0_assets_ui_result.json`、`p0_custom_mapscript_ui.png`、
+  `p0_verify_prepare.json`、`p0_two_load_verify_result.json`、
+  `p0_two_load_verify_screen.png`；新增 1 项自定义 MapScript 单测；版本 **1.66.0**。
