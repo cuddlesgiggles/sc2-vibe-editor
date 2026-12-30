@@ -53,6 +53,31 @@ class VisualEditorError(ValueError):
     pass
 
 
+def _custom_unit_input(payload: dict) -> dict:
+    raw = payload.get("customUnit") or payload.get("spec")
+    if not isinstance(raw, dict):
+        raise VisualEditorError("缺少 customUnit spec")
+    spec_input = dict(raw)
+    assets = list(spec_input.get("assets") or [])
+    uploaded = payload.get("assets") or []
+    if not isinstance(uploaded, list):
+        raise VisualEditorError("assets 必须是数组")
+    for index, item in enumerate(uploaded, 1):
+        if not isinstance(item, dict) or not item.get("member"):
+            raise VisualEditorError(f"assets[{index}] 缺少 member")
+        asset = {"member": str(item["member"])}
+        if item.get("data_base64") is not None:
+            asset["data_base64"] = item["data_base64"]
+        elif item.get("source_path"):
+            asset["source_path"] = item["source_path"]
+        else:
+            raise VisualEditorError(f"assets[{index}] 需要 data_base64 或 source_path")
+        assets.append(asset)
+    if assets:
+        spec_input["assets"] = assets
+    return spec_input
+
+
 class VisualEditorSession:
     def __init__(self, map_path: str | os.PathLike[str]):
         source = Path(map_path)
@@ -324,6 +349,98 @@ class VisualEditorSession:
         }
         return new_session
 
+    @staticmethod
+    def parse_custom_unit_brief(brief: str) -> dict:
+        import custom_unit_editor
+        text = str(brief or "").strip()
+        if not text:
+            raise VisualEditorError("brief 不能为空")
+        spec = custom_unit_editor.spec_from_brief(text)
+        if spec is None:
+            raise VisualEditorError(
+                "未识别为自定义单位描述；请包含“设计一个自定义单位”或“来一个雷兽”等措辞")
+        return {"brief": text, "spec": spec}
+
+    def preview_custom_unit(self, payload: dict) -> dict:
+        import custom_unit_editor
+        spec = custom_unit_editor.normalize_spec(_custom_unit_input(payload))
+        operations = custom_unit_editor.gamedata_operations(spec)["operations"]
+        by_member = {}
+        for op in operations:
+            member = str(op.get("member") or "")
+            if member:
+                by_member[member] = op
+        summary = dict(spec)
+        summary["assets"] = [
+            {"member": item["member"], "size": item.get("size", 0)}
+            for item in spec.get("assets") or []
+        ]
+        stats = {
+            key: spec.get(key)
+            for key in ("life", "speed", "armor", "shields", "shield_regen",
+                        "shield_regen_delay", "life_regen", "energy",
+                        "energy_regen", "radius", "sight", "food",
+                        "cost_minerals", "cost_vespene", "scale_x", "scale_y",
+                        "scale_z")
+            if spec.get(key) is not None
+        }
+        return {
+            "spec": summary,
+            "stats": stats,
+            "operations": [op.get("member") for op in operations],
+            "assetMembers": [item["member"] for item in spec.get("assets") or []],
+            "unitXml": by_member.get(r"Base.SC2Data\GameData\UnitData.xml", {}).get("text", ""),
+            "modelXml": by_member.get(r"Base.SC2Data\GameData\ModelData.xml", {}).get("text", ""),
+            "actorXml": by_member.get(r"Base.SC2Data\GameData\ActorData.xml", {}).get("text", ""),
+            "counts": {
+                "skills": len(spec["skills"]),
+                "assets": len(spec.get("assets") or []),
+                "operations": len(operations),
+            },
+        }
+
+    def build_custom_unit(self, payload: dict) -> "VisualEditorSession":
+        import vibe_editor
+        import custom_unit_editor
+        spec = custom_unit_editor.normalize_spec(_custom_unit_input(payload))
+        name = str(payload.get("name") or "").strip() or None
+        brief = str(payload.get("brief") or "").strip() or f"自定义单位 {spec['id']}"
+        out_raw = str(payload.get("out") or "").strip()
+        if not out_raw:
+            safe = "".join(ch if ch.isalnum() or ch in "-_" else "_"
+                           for ch in (name or spec["id"]))[:32] or "custom_unit"
+            out_raw = f"build/visual_editor/unit_{safe}.SC2Map"
+        out = Path(out_raw)
+        if not out.is_absolute():
+            out = (PROJ / out).resolve()
+        if out.exists() and not payload.get("force"):
+            raise VisualEditorError(f"输出已存在: {out}")
+        plan = vibe_editor.plan_from_brief(
+            brief, name=name, template=payload.get("template") or "runtime",
+            mode="custom_unit", custom_unit=spec)
+        result = vibe_editor.apply_plan(plan, out, force=bool(payload.get("force")),
+                                        backup=True)
+        new_session = VisualEditorSession(out)
+        new_session.generated_acceptance = dict(plan.get("acceptance") or {})
+        new_session.generated_plan = {
+            "mode": plan.get("mode"),
+            "template": plan.get("template"),
+            "name": plan.get("lobby", {}).get("name"),
+            "bank": plan.get("script", {}).get("bank"),
+            "unit": {
+                "id": spec["id"], "parent": spec["parent"],
+                "model": spec["model"], "model_path": spec["model_path"],
+                "portrait": spec["portrait"], "icon": spec["icon"],
+                "assets": [item["member"] for item in spec.get("assets") or []],
+                "stats": {key: spec.get(key) for key in (
+                    "life", "speed", "armor", "shields", "energy", "radius",
+                    "sight", "food", "cost_minerals", "cost_vespene")},
+            },
+            "operations": result.get("operations"),
+            "output": str(out),
+        }
+        return new_session
+
     # ---------- terrain ----------
     def edit_terrain(self, payload: dict) -> dict:
         with self.lock:
@@ -533,6 +650,15 @@ class VisualEditorSession:
                     if candidate not in existing:
                         return candidate
 
+            used_call_ids = set(calls_by_id)
+
+            def new_call_id() -> str:
+                while True:
+                    candidate = secrets.token_hex(4).upper()
+                    if candidate not in used_call_ids:
+                        used_call_ids.add(candidate)
+                        return candidate
+
             def resolve_node_function(node_kind: str, source_payload: dict) -> dict:
                 function_name = str(source_payload.get("function") or "").strip()
                 source = str(source_payload.get("source") or "")
@@ -545,6 +671,8 @@ class VisualEditorSession:
                                and not item.get("event")]
                     if len(matches) == 1:
                         spec = matches[0]
+                        if node_kind == "Expression" and spec.get("return_type") in (None, "void"):
+                            raise VisualEditorError(f"表达式函数必须有返回值: {function_name}")
                         if node_kind == "Condition" and spec.get("return_type") != "bool":
                             raise VisualEditorError(f"条件函数必须返回 bool: {function_name}")
                         if node_kind == "Action" and spec.get("return_type") != "void":
@@ -571,6 +699,8 @@ class VisualEditorSession:
                         raise VisualEditorError(f"自定义函数不存在: {function_name}")
                     raise VisualEditorError(f"原生函数无法唯一匹配: {function_name}")
                 return_type = "void" if local["kind"] == "Action" else local.get("return_type")
+                if node_kind == "Expression" and return_type in (None, "void"):
+                    raise VisualEditorError(f"表达式函数必须有返回值: {local['name']}")
                 if node_kind == "Condition" and return_type != "bool":
                     raise VisualEditorError(f"条件函数必须返回 bool: {local['name']}")
                 if node_kind == "Action" and return_type != "void":
@@ -647,6 +777,28 @@ class VisualEditorSession:
                             if expr_id not in calls_by_id:
                                 raise VisualEditorError(f"表达式 FunctionCall 不存在: {expr_id}")
                             op["expression"] = {"kind": "function_call", "id": expr_id}
+                        elif expr_kind in ("call", "call_expression", "function"):
+                            nested_fn = resolve_node_function("Expression", {
+                                "source": expression.get("source"),
+                                "function": expression.get("function")
+                                or expression.get("name"),
+                            })
+                            nested_call_id = new_call_id()
+                            if nested_fn["source"] == "custom":
+                                operations.append({
+                                    "op": "add_call", "id": nested_call_id,
+                                    "function_id": nested_fn["function_id"]})
+                            else:
+                                operations.append({
+                                    "op": "add_call", "id": nested_call_id,
+                                    "function": nested_fn["name"],
+                                    "library": nested_fn["library"]})
+                            operations.extend(build_param_operations(
+                                nested_call_id, nested_fn,
+                                expression.get("parameters") or [],
+                                expression.get("parameterExpressions") or []))
+                            op["expression"] = {"kind": "function_call",
+                                                "id": nested_call_id}
                         elif expr_kind == "parameter":
                             op["expression"] = {"kind": "parameter", "id": expr_id}
                         else:
@@ -674,7 +826,7 @@ class VisualEditorSession:
 
             if action == "add":
                 fn = resolve_node_function(kind, payload)
-                call_id = new_id(set(calls_by_id))
+                call_id = new_call_id()
                 operations = [{"op": "add_call", "id": call_id,
                                "function": fn["name"], **({"library": fn["library"]}
                                                            if fn.get("library") else {})}]
@@ -705,7 +857,7 @@ class VisualEditorSession:
                 events = []
                 event_fn = resolve_event_function(payload)
                 if event_fn:
-                    event_call_id = new_id(set(calls_by_id))
+                    event_call_id = new_call_id()
                     operations.append({"op": "add_call", "id": event_call_id,
                                        "function": event_fn["name"],
                                        "library": event_fn["library"]})
@@ -790,7 +942,7 @@ class VisualEditorSession:
                         raise VisualEditorError(f"函数体 FunctionCall 不存在: {call_id}")
                 operations = []
                 if function_kind == "Function" and return_type != "void":
-                    return_call_id = new_id(set(calls_by_id))
+                    return_call_id = new_call_id()
                     operations.append({"op": "add_call", "id": return_call_id,
                                        "library": "Ntve", "function_id": "00000097"})
                     return_value = payload.get("return_value")
@@ -840,6 +992,8 @@ class VisualEditorSession:
                 if kind == "action" and item.get("return_type") != "void":
                     continue
                 if kind == "condition" and item.get("return_type") != "bool":
+                    continue
+                if kind == "value" and item.get("return_type") in (None, "void"):
                     continue
             name = item.get("name") or ""
             if query and query not in name.lower():
@@ -994,6 +1148,29 @@ class VisualEditorSession:
             self._commit(next_path, result["label"])
             return self.info()
 
+    def apply_native_writeback(self, native, *, strategy: str = "auto",
+                               auto: bool = False) -> dict:
+        from native_editor import merge_native_copy
+        with self.lock:
+            if native.base_path is None or native.copy_path is None:
+                raise VisualEditorError("原生编辑器尚未打开快照")
+            if not native._copy_changed_locked():
+                raise VisualEditorError("原生编辑器副本没有新的保存改动")
+            next_path = self._next_path("native")
+            summary = merge_native_copy(
+                native.base_path, self.current, native.copy_path, next_path,
+                strategy=strategy)
+            if summary["changed"]:
+                label = ("原生编辑器自动回写" if auto else "原生编辑器回写")
+                label += f"（{summary['operations']} 项"
+                if strategy != "auto":
+                    label += f"，策略 {strategy}"
+                label += "）"
+                self._commit(next_path, label)
+                self.preview_revision = -1
+            native.mark_synced(session_id=self.id, session_revision=self.revision)
+            return {"info": self.info(), "merge": summary}
+
     def update_metadata(self, payload: dict) -> dict:
         with self.lock:
             return self._update_metadata(payload)
@@ -1071,6 +1248,7 @@ class SessionStore:
         self.events: list[dict] = []
         self.watcher: threading.Thread | None = None
         self._watcher_stop = False
+        self._native_failed_key = None
 
     # ---------- livestream sync: MCP notify / file watch ----------
     def _event(self, tool: str, path: str, status: str, message: str) -> dict:
@@ -1129,8 +1307,59 @@ class SessionStore:
             event["summary"] = summary
             return {"ok": True, "event": dict(event), "info": None}
 
+    def sync_native(self) -> None:
+        with self.lock:
+            session = self.session
+            if session is None:
+                return
+            try:
+                status = NATIVE.status()
+            except Exception:
+                return
+            if not status.get("running") or not status.get("loaded"):
+                return
+            copy_changed = bool(status.get("copyChanged"))
+            web_changed = (status.get("sessionId") != session.id
+                           or int(status.get("sessionRevision") or 0) != session.revision)
+            key = (session.id, session.revision, status.get("copySha"))
+            if copy_changed and not web_changed:
+                if self._native_failed_key == key:
+                    return
+                try:
+                    result = session.apply_native_writeback(
+                        NATIVE, strategy="auto", auto=True)
+                    self._native_failed_key = None
+                    event = self._event(
+                        "native-editor", str(session.source), "applied",
+                        f"原生编辑器改动已自动回写网页（{result['merge']['operations']} 项，历史可撤销）")
+                    event["path"] = str(session.source)
+                except Exception as exc:
+                    self._native_failed_key = key
+                    NATIVE.sync_notice = f"原生编辑器改动自动回写失败：{exc}"
+            elif copy_changed and web_changed:
+                if self._native_failed_key != key:
+                    self._native_failed_key = key
+                    NATIVE.sync_notice = (
+                        "网页与原生编辑器都有改动：请在原生编辑器面板选择回写策略或重载")
+            elif not copy_changed and web_changed:
+                if self._native_failed_key == key:
+                    return
+                try:
+                    NATIVE.reopen_current(
+                        session.current, session_id=session.id,
+                        session_revision=session.revision)
+                    self._native_failed_key = None
+                    event = self._event(
+                        "native-editor", str(session.source), "applied",
+                        "网页内容已更新，原生编辑器已自动重载")
+                    event["path"] = str(session.source)
+                except Exception as exc:
+                    self._native_failed_key = key
+                    NATIVE.sync_notice = f"原生编辑器自动重载失败：{exc}"
+
     def sync(self) -> dict:
         with self.lock:
+            self.sync_native()
             session = self.session
             reloaded = False
             external_changed = False
@@ -1242,6 +1471,19 @@ class SessionStore:
             self.session = self.session.ui_build(payload)
             return self.session
 
+    def preview_custom_unit(self, payload: dict) -> dict:
+        with self.lock:
+            if self.session is None:
+                self.session = VisualEditorSession(DEFAULT_MAP)
+            return self.session.preview_custom_unit(payload)
+
+    def build_custom_unit(self, payload: dict) -> VisualEditorSession:
+        with self.lock:
+            if self.session is None:
+                self.session = VisualEditorSession(DEFAULT_MAP)
+            self.session = self.session.build_custom_unit(payload)
+            return self.session
+
     def get(self) -> VisualEditorSession:
         with self.lock:
             if self.session is None:
@@ -1286,7 +1528,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/style.css":
                 return self._serve_file(WEB_ROOT / "style.css", "text/css; charset=utf-8")
             if path == "/api/health":
-                return _json_response(self, {"ok": True, "version": "1.67.0"})
+                return _json_response(self, {"ok": True, "version": "1.69.0"})
             if path == "/favicon.ico":
                 self.send_response(204)
                 self.end_headers()
@@ -1415,16 +1657,34 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ui/build":
                 session = STORE.ui_build(payload)
                 return _json_response(self, session.info())
+            if path == "/api/unit/parse":
+                session = STORE.get()
+                return _json_response(self, session.parse_custom_unit_brief(
+                    payload.get("brief") or ""))
+            if path == "/api/unit/preview":
+                return _json_response(self, STORE.preview_custom_unit(payload))
+            if path == "/api/unit/build":
+                session = STORE.build_custom_unit(payload)
+                return _json_response(self, session.info())
             if path == "/api/compile":
                 return _json_response(self, STORE.get().compile_map(payload))
             if path == "/api/verify":
                 return _json_response(self, JOBS.start_verify(STORE.get(), payload))
             if path == "/api/native/open":
-                return _json_response(self, NATIVE.open(STORE.get().current,
-                                   editor_path=payload.get("editor") or None,
-                                   uid=payload.get("uid") or "s2_cn"))
+                session = STORE.get()
+                return _json_response(self, NATIVE.open(
+                    session.current,
+                    editor_path=payload.get("editor") or None,
+                    uid=payload.get("uid") or "s2_cn",
+                    session_id=session.id,
+                    session_revision=session.revision))
             if path == "/api/native/close":
                 return _json_response(self, NATIVE.close())
+            if path == "/api/native/writeback":
+                session = STORE.get()
+                result = session.apply_native_writeback(
+                    NATIVE, strategy=str(payload.get("strategy") or "auto"))
+                return _json_response(self, result)
             if path == "/api/reload":
                 return _json_response(self, STORE.reload(bool(payload.get("force"))))
             if path == "/api/mcp/notify":

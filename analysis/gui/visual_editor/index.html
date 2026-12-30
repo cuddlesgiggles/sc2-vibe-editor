@@ -17,6 +17,7 @@
     <div class="toolbar">
       <button id="newBtn" title="新建地图">新建</button>
       <button id="aiBtn" title="用自然语言生成 Mod">AI 生成</button>
+      <button id="unitBtn" title="深度定制单位并导入模型/图标">单位定制</button>
       <button id="uiBtn" title="设计游戏内 UI">UI 设计</button>
       <button id="logicBtn" title="单位/技能/游戏逻辑图">逻辑图</button>
       <button id="dataBtn" title="编辑 GameData Catalog 与地图资产">数据/资产</button>
@@ -225,14 +226,21 @@
 <div id="nativeDialog" class="modal hidden">
   <div class="dialog xwide">
     <h2>原生编辑器画面</h2>
-    <p class="muted">启动真实的 SC2Editor_x64 打开当前工作副本快照；通过 PrintWindow 抓取编辑器界面，并对 GfxViewClass 视口做窗口 DC BitBlt 合成真实 3D 画面（不抢占焦点、窗口被遮挡也能抓）。原生编辑器里的改动不会自动回写，需在原生编辑器中另存后重新打开。</p>
+    <p class="muted">启动真实的 SC2Editor_x64 打开当前工作副本快照；原生编辑器另存后的改动可回写网页（成员级三方合并，冲突可选策略），网页改动会自动重载原生编辑器；PrintWindow + GfxViewClass BitBlt 合成真实 3D 画面。</p>
     <div class="native-toolbar">
       <button id="nativeOpenBtn" class="accent">启动原生编辑器</button>
       <button id="nativeCloseBtn">关闭编辑器</button>
       <button id="nativeReloadBtn">重载当前地图</button>
       <button id="nativeRefreshBtn">刷新画面</button>
+      <select id="nativeMergeStrategy" title="回写冲突策略">
+        <option value="auto">回写策略：自动</option>
+        <option value="prefer_native">冲突优先原生</option>
+        <option value="prefer_web">冲突优先网页</option>
+      </select>
+      <button id="nativeWritebackBtn" title="将原生编辑器副本的保存改动回写网页">回写改动</button>
       <span id="nativeStatus" class="muted">未启动</span>
     </div>
+    <div id="nativeSyncNotice" class="hint"></div>
     <div id="nativeView" class="native-view muted">点击“启动原生编辑器”查看真实编辑器画面。</div>
     <div class="dialog-actions">
       <button data-close="nativeDialog">关闭窗口</button>
@@ -279,6 +287,81 @@
       <button id="uiRefresh">刷新预览</button>
       <button data-close="uiDialog">关闭</button>
       <button id="uiBuild" class="accent">生成探针地图并打开</button>
+    </div>
+  </div>
+</div>
+
+<div id="unitDialog" class="modal hidden">
+  <div class="dialog xwide">
+    <h2>单位深度定制</h2>
+    <p class="muted">自定义属性、技能与模型导入；所选 .m3/.dds 会随地图与运行时 mod 一起打包（.m3 需为合法 SC2 模型，网页不预览模型）。</p>
+    <div class="unit-editor">
+      <div class="unit-form">
+        <label class="field">自然语言描述（解析后自动回填表单）
+          <div class="inline-edit">
+            <input id="unitBrief" placeholder="例：设计一个雷兽，护甲 5，护盾值 300，能量 100，视野 12，人口 4，晶体矿 150，速度 3">
+            <button id="unitParseBtn">解析并填充</button>
+          </div>
+        </label>
+        <div class="grid2">
+          <label>单位 ID <input id="unitId" value="AgentDeepBeast"></label>
+          <label>基础单位 <input id="unitParent" value="Ultralisk" list="unitTypes"></label>
+          <label>默认模型 ID <input id="unitModel" value="Ultralisk"></label>
+          <label>挂载模型 ID <input id="unitAttachModel" placeholder="VoidRay（可选）"></label>
+          <label>挂载方式
+            <select id="unitMountMode">
+              <option value="actor">Actor 挂载</option>
+              <option value="rider">rider 跟随</option>
+            </select>
+          </label>
+          <label>模型缩放 <input id="unitScale" type="number" step="0.05" value="1"></label>
+          <label>缩放 X <input id="unitScaleX" type="number" step="0.05" value="1"></label>
+          <label>缩放 Y <input id="unitScaleY" type="number" step="0.05" value="1"></label>
+          <label>缩放 Z <input id="unitScaleZ" type="number" step="0.05" value="1"></label>
+          <label>生命 <input id="unitLife" type="number" value="1500"></label>
+          <label>速度 <input id="unitSpeed" type="number" step="0.05" value="3"></label>
+          <label>护甲 <input id="unitArmor" type="number" value="2"></label>
+          <label>护盾 <input id="unitShields" type="number" value="300"></label>
+          <label>护盾回复 <input id="unitShieldRegen" type="number" step="0.1" value="2"></label>
+          <label>生命回复 <input id="unitLifeRegen" type="number" step="0.1" value="1"></label>
+          <label>能量 <input id="unitEnergy" type="number" value="0"></label>
+          <label>能量回复 <input id="unitEnergyRegen" type="number" step="0.1" value="0"></label>
+          <label>半径 <input id="unitRadius" type="number" step="0.05" value="1"></label>
+          <label>视野 <input id="unitSight" type="number" value="10"></label>
+          <label>人口 <input id="unitFood" type="number" value="3"></label>
+          <label>晶体矿花费 <input id="unitCostMinerals" type="number" value="200"></label>
+          <label>瓦斯花费 <input id="unitCostVespene" type="number" value="100"></label>
+        </div>
+        <div class="unit-assets">
+          <label class="field">主模型文件（.m3）<input id="unitModelFile" type="file" accept=".m3"></label>
+          <label class="field">模型目标路径 <input id="unitModelPath" placeholder="Assets\Models\AgentDeepBeast.m3"></label>
+          <label class="field">肖像文件（.m3，可选）<input id="unitPortraitFile" type="file" accept=".m3"></label>
+          <label class="field">肖像目标路径 <input id="unitPortraitPath" placeholder="Assets\Portraits\AgentDeepBeastPortrait.m3"></label>
+          <label class="field">图标文件（.dds，可选）<input id="unitIconFile" type="file" accept=".dds"></label>
+          <label class="field">图标目标路径 <input id="unitIconPath" placeholder="Assets\Textures\agent_deep_icon.dds"></label>
+        </div>
+        <label class="field">技能 JSON（1–4 个）
+          <textarea id="unitSkills" rows="4" spellcheck="false">[{"type":"damage","name":"Prism Beam","damage":120,"range":9,"cooldown":5}]</textarea>
+        </label>
+        <label class="field">升级 JSON（可选，留空不生成）
+          <textarea id="unitUpgrade" rows="2" spellcheck="false" placeholder='{"damage_bonus":100,"life_bonus":200,"at_seconds":20}'></textarea>
+        </label>
+        <div class="grid2">
+          <label>输出地图 <input id="unitOut" value="build/visual_editor/unit_AgentDeepBeast.SC2Map"></label>
+          <label>地图名 <input id="unitName" value="Deep Custom Unit"></label>
+        </div>
+        <div class="dialog-actions unit-actions">
+          <button id="unitPreviewBtn">预览 Spec / Catalog</button>
+          <button id="unitBuildBtn" class="accent">生成单位地图并打开</button>
+        </div>
+      </div>
+      <div class="unit-preview-box">
+        <div id="unitSummary" class="muted">点击「预览」查看归一化 Spec、属性与生成的 Catalog 片段。</div>
+        <pre id="unitPreviewLog" class="log"></pre>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button data-close="unitDialog">关闭</button>
     </div>
   </div>
 </div>

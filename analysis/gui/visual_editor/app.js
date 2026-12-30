@@ -29,9 +29,10 @@
     brush: { radius: 2, delta: 0.25, flags: 0, layer: 0, texture: 0, cliff: 6 },
     show: { terrain: true, flags: false, cliffs: false, units: true, doodads: true, points: true, regions: true },
     place: { kind: "ObjectUnit", type: "Marine", player: 1, regionName: "" },
-    nativeFunctions: { action: [], condition: [], event: [] },
+    nativeFunctions: { action: [], condition: [], event: [], value: [] },
     triggerGraphQuery: "",
     triggerModeSession: "",
+    unitFiles: {},
     data: {
       catalogs: [], records: [], assets: [], filteredRecords: [], availableCatalogs: [],
       selectedCatalog: "", selectedRecord: null, detail: null,
@@ -40,6 +41,7 @@
     job: null,
     jobTimer: null,
     nativeTimer: null,
+    nativeWritebackNotice: "",
     sync: { timer: null, busy: false, mutation: false, bannerEvent: null, lastEventId: localStorage.getItem("sc2ve-last-event") || "" },
     theme: localStorage.getItem("sc2ve-theme") || "dark",
   };
@@ -601,8 +603,45 @@
     $("#nativeStatus").style.color = st.loaded ? "var(--ok)" : (st.stage === "starting" ? "var(--warn)" : "");
     $("#nativeOpenBtn").disabled = !!st.running;
     $("#nativeCloseBtn").disabled = !st.running;
+    const writebackBtn = $("#nativeWritebackBtn");
+    if (writebackBtn) writebackBtn.disabled = !st.copyChanged;
+    const notice = $("#nativeSyncNotice");
+    if (notice) {
+      const bits = [];
+      if (st.copyChanged) {
+        state.nativeWritebackNotice = "";
+        bits.push("原生副本有未回写改动（已保存）");
+      }
+      if (st.syncNotice) {
+        state.nativeWritebackNotice = "";
+        bits.push(st.syncNotice);
+      }
+      notice.textContent = bits.length ? bits.join(" · ") : (state.nativeWritebackNotice || "");
+      notice.className = bits.length ? "hint warn" : (state.nativeWritebackNotice ? "hint ok" : "hint");
+    }
     if (!st.loaded) {
       $("#nativeView").textContent = st.message || (st.running ? "等待编辑器窗口…" : "点击“启动原生编辑器”查看真实编辑器画面。");
+    }
+  }
+
+  async function writebackNative() {
+    try {
+      const strategy = $("#nativeMergeStrategy") ? $("#nativeMergeStrategy").value : "auto";
+      const result = await api("/api/native/writeback", { strategy });
+      if (result.info) setInfo(result.info);
+      const merge = result.merge || {};
+      const text = merge.changed
+        ? `已回写 ${merge.operations} 个成员（策略 ${merge.strategy}）`
+        : "原生副本与网页内容一致，无需回写";
+      state.nativeWritebackNotice = text;
+      toast(merge.changed ? "原生编辑器改动已回写网页" : "没有需要回写的改动");
+      const st = await api("/api/native/status", undefined, "GET");
+      renderNativeStatus(st);
+    } catch (e) {
+      state.nativeWritebackNotice = "";
+      $("#nativeSyncNotice").textContent = e.message;
+      $("#nativeSyncNotice").className = "hint error";
+      toast(e.message, true);
     }
   }
 
@@ -703,8 +742,10 @@
         return `触发器:${item?.name || id}`;
       }
       if (expr.kind === "function_call") {
-        const item = (state.info?.triggerCalls || []).find((c) => c.id === id);
-        return `表达式:${item?.name || id}`;
+        const callsMap = {};
+        for (const call of state.info?.triggerCalls || []) callsMap[call.id] = call;
+        if (!callsMap[id]) return `表达式:${id}`;
+        return `表达式:${triggerCallText(id, callsMap)}`;
       }
       if (expr.kind === "preset") return `预设:${expr.id}`;
       if (expr.kind === "parameter") return `参数:${expr.id}`;
@@ -1015,22 +1056,102 @@
           }),
         };
       }
-      function renderParamValue(row, index, type) {
-        const mode = row.querySelector(".param-mode").value;
-        const box = row.querySelector(".param-value");
+      function fillModeValue(box, mode, type, index, trigger, prefix) {
         if (mode === "variable") {
           const candidates = (state.info?.triggerVariables || []).filter(
-            (v) => v.scope === "global" || v.owner === tr.id);
-          box.innerHTML = `<select class="nodeParamVariable" data-index="${index}">` +
+            (v) => v.scope === "global" || v.owner === trigger.id);
+          box.innerHTML = `<select class="${prefix}Variable" data-index="${index}">` +
             (candidates.length
               ? candidates.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name || v.id)} (${escapeHtml(v.type || "?")}${v.scope === "local" ? " 局部" : ""})</option>`).join("")
               : '<option value="">（无可用变量，请先在「变量/函数」添加）</option>') + `</select>`;
         } else if (mode === "trigger") {
-          box.innerHTML = `<select class="nodeParamTrigger" data-index="${index}">` +
+          box.innerHTML = `<select class="${prefix}Trigger" data-index="${index}">` +
             (state.info?.triggers || []).map((t) =>
               `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name || t.id)}</option>`).join("") + `</select>`;
         } else {
-          box.innerHTML = `<input class="nodeParamInput" data-index="${index}" data-type="${escapeHtml(type)}" placeholder="字面量 (${escapeHtml(type)})">`;
+          box.innerHTML = `<input class="${prefix}Input" data-index="${index}" data-type="${escapeHtml(type)}" placeholder="字面量 (${escapeHtml(type)})">`;
+        }
+      }
+      function nestedSpecForRow(row) {
+        const sourceSelect = row.querySelector(".nested-source");
+        const funcSelect = row.querySelector(".nested-func");
+        if (!sourceSelect || !funcSelect || !funcSelect.value) return null;
+        if (sourceSelect.value === "custom") {
+          const fn = (state.info?.triggerFunctions || []).find((f) => f.id === funcSelect.value);
+          if (!fn) return null;
+          return {
+            id: fn.id, name: fn.name || fn.id, source: "custom",
+            parameters: (fn.parameters || []).map((p) => ({
+              name: p.name || "param", type: p.type || "int",
+            })),
+          };
+        }
+        const fn = (state.nativeFunctions.value || []).find((item) => item.name === funcSelect.value);
+        if (!fn) return null;
+        return {
+          name: fn.name, source: "native",
+          parameters: (fn.parameters || []).map((raw, idx) => {
+            const parts = String(raw).split(" ");
+            return { type: parts[0], name: parts.slice(1).join(" ") || `参数${idx + 1}` };
+          }),
+        };
+      }
+      function renderNestedCall(row) {
+        const sourceSelect = row.querySelector(".nested-source");
+        const funcSelect = row.querySelector(".nested-func");
+        const nestedBox = row.querySelector(".nested-params");
+        if (!sourceSelect || !funcSelect || !nestedBox) return;
+        const previous = funcSelect.value;
+        if (sourceSelect.value === "custom") {
+          const functions = (state.info?.triggerFunctions || []).filter(
+            (fn) => fn.kind !== "Action" && fn.return_type && fn.return_type !== "void");
+          funcSelect.innerHTML = functions.map((fn) =>
+            `<option value="${escapeHtml(fn.id)}">${escapeHtml(fn.name || fn.id)} (${escapeHtml(fn.return_type || "?")})</option>`).join("");
+        } else {
+          const functions = state.nativeFunctions.value || [];
+          funcSelect.innerHTML = functions.map((item) =>
+            `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)} (${escapeHtml(item.return_type || "?")})${item.parameters?.length ? " · " + escapeHtml(item.parameters.join(", ")) : ""}</option>`).join("");
+        }
+        if (previous && Array.from(funcSelect.options).some((opt) => opt.value === previous)) {
+          funcSelect.value = previous;
+        }
+        const spec = nestedSpecForRow(row);
+        if (!spec) { nestedBox.innerHTML = ""; return; }
+        nestedBox.innerHTML = (spec.parameters || []).map((param, idx) =>
+          `<div class="param-row nested-param" data-nested-index="${idx}">
+             <span class="param-label">${escapeHtml(param.name)} (${escapeHtml(param.type)})</span>
+             <select class="nested-mode" data-index="${idx}">
+               <option value="literal">字面量</option>
+               <option value="variable">变量</option>
+               <option value="trigger">触发器</option>
+             </select>
+             <div class="nested-value" data-index="${idx}"></div>
+           </div>`).join("");
+        Array.from(nestedBox.querySelectorAll(".nested-param")).forEach((nestedRow, idx) => {
+          const modeSelect = nestedRow.querySelector(".nested-mode");
+          const valueBox = nestedRow.querySelector(".nested-value");
+          const type = (spec.parameters[idx] || {}).type || "int";
+          modeSelect.onchange = () =>
+            fillModeValue(valueBox, modeSelect.value, type, idx, tr, "nestedParam");
+          fillModeValue(valueBox, modeSelect.value, type, idx, tr, "nestedParam");
+        });
+      }
+      function renderParamValue(row, index, type) {
+        const mode = row.querySelector(".param-mode").value;
+        const box = row.querySelector(".param-value");
+        if (mode === "call") {
+          box.innerHTML = `<div class="nested-call">
+            <select class="nested-source"><option value="native">原生函数</option><option value="custom">自定义函数</option></select>
+            <select class="nested-func"></select>
+            <div class="nested-params"></div>
+          </div>`;
+          const sourceSelect = box.querySelector(".nested-source");
+          const funcSelect = box.querySelector(".nested-func");
+          sourceSelect.onchange = () => renderNestedCall(row);
+          funcSelect.onchange = () => renderNestedCall(row);
+          renderNestedCall(row);
+        } else {
+          fillModeValue(box, mode, type, index, tr, "nodeParam");
         }
       }
       function renderParams() {
@@ -1047,6 +1168,7 @@
                <option value="literal">字面量</option>
                <option value="variable">变量引用</option>
                <option value="trigger">触发器引用</option>
+               <option value="call">函数表达式</option>
              </select>
              <div class="param-value" data-index="${index}"></div>
            </div>`).join("");
@@ -1082,7 +1204,7 @@
         if (!spec) { toast("请选择函数", true); return; }
         const parameters = [];
         const parameterExpressions = [];
-        for (const row of $$("#addNodeParams .param-row")) {
+        for (const row of $$("#addNodeParams > .param-row")) {
           const mode = row.querySelector(".param-mode").value;
           if (mode === "variable") {
             const node = row.querySelector(".nodeParamVariable");
@@ -1094,6 +1216,37 @@
             if (!node || !node.value) { toast("请选择触发器", true); return; }
             parameters.push("");
             parameterExpressions.push({ kind: "trigger", id: node.value });
+          } else if (mode === "call") {
+            const nestedSpec = nestedSpecForRow(row);
+            if (!nestedSpec) { toast("请选择表达式函数（需有返回值）", true); return; }
+            const nestedParams = [];
+            const nestedExprs = [];
+            for (const nestedRow of Array.from(row.querySelectorAll(".nested-param"))) {
+              const nestedMode = nestedRow.querySelector(".nested-mode").value;
+              if (nestedMode === "variable") {
+                const node = nestedRow.querySelector(".nestedParamVariable");
+                if (!node || !node.value) { toast("请选择嵌套变量", true); return; }
+                nestedParams.push("");
+                nestedExprs.push({ kind: "variable", id: node.value });
+              } else if (nestedMode === "trigger") {
+                const node = nestedRow.querySelector(".nestedParamTrigger");
+                if (!node || !node.value) { toast("请选择嵌套触发器", true); return; }
+                nestedParams.push("");
+                nestedExprs.push({ kind: "trigger", id: node.value });
+              } else {
+                const node = nestedRow.querySelector(".nestedParamInput");
+                nestedParams.push(node ? node.value : "");
+                nestedExprs.push(null);
+              }
+            }
+            parameters.push("");
+            parameterExpressions.push({
+              kind: "call_expression",
+              source: nestedSpec.source,
+              function: nestedSpec.source === "custom" ? nestedSpec.id : nestedSpec.name,
+              parameters: nestedParams,
+              parameterExpressions: nestedExprs,
+            });
           } else {
             const node = row.querySelector(".nodeParamInput");
             parameters.push(node ? node.value : "");
@@ -1675,16 +1828,17 @@
 
   async function loadNativeFunctions() {
     try {
-      const [actions, conditions, events] = await Promise.all([
+      const [actions, conditions, events, values] = await Promise.all([
         api("/api/native/search?kind=action&limit=1200", undefined, "GET"),
         api("/api/native/search?kind=condition&limit=1200", undefined, "GET"),
         api("/api/native/search?kind=event&limit=500", undefined, "GET"),
+        api("/api/native/search?kind=value&limit=1200", undefined, "GET"),
       ]);
       state.nativeFunctions = {
         action: actions.functions || [], condition: conditions.functions || [],
-        event: events.functions || [],
+        event: events.functions || [], value: values.functions || [],
       };
-    } catch (e) { state.nativeFunctions = { action: [], condition: [], event: [] }; }
+    } catch (e) { state.nativeFunctions = { action: [], condition: [], event: [], value: [] }; }
     populateTriggerEvents();
   }
 
@@ -1699,6 +1853,189 @@
     select.innerHTML = `<option value="">无事件</option>` + events.map((item) =>
       `<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}</option>`).join("");
     select.value = current && events.some((item) => item.name === current) ? current : preferred;
+  }
+
+  // ---------- deep custom unit designer ----------
+  function bindUnitFile(key, fileSelector, pathSelector, dir) {
+    const input = $(fileSelector);
+    if (!input) return;
+    input.onchange = () => {
+      const file = input.files && input.files[0];
+      if (!file) { delete state.unitFiles[key]; return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || "");
+        const base64 = result.includes(",") ? result.slice(result.indexOf(",") + 1) : result;
+        state.unitFiles[key] = { name: file.name, base64, size: file.size };
+        const pathInput = $(pathSelector);
+        if (pathInput) pathInput.value = `Assets\\${dir}\\${file.name}`;
+      };
+      reader.readAsDataURL(file);
+    };
+  }
+
+  function numberFromInput(selector, integer = false) {
+    const raw = $(selector).value.trim();
+    if (raw === "") return undefined;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) throw new Error(`输入不是数字: ${selector}`);
+    return integer ? Math.round(value) : value;
+  }
+
+  function collectUnitPayload() {
+    const id = $("#unitId").value.trim() || "AgentCustomUnit";
+    const parent = $("#unitParent").value.trim() || "Ultralisk";
+    const spec = {
+      id, parent,
+      model: $("#unitModel").value.trim() || parent,
+      mount_mode: $("#unitMountMode").value || "actor",
+    };
+    const attach = $("#unitAttachModel").value.trim();
+    if (attach) spec.attach_model = attach;
+    const numeric = [
+      ["life", "#unitLife", true], ["speed", "#unitSpeed", false],
+      ["scale", "#unitScale", false],
+      ["scale_x", "#unitScaleX", false], ["scale_y", "#unitScaleY", false],
+      ["scale_z", "#unitScaleZ", false],
+      ["armor", "#unitArmor", true], ["shields", "#unitShields", true],
+      ["shield_regen", "#unitShieldRegen", false],
+      ["life_regen", "#unitLifeRegen", false], ["energy", "#unitEnergy", true],
+      ["energy_regen", "#unitEnergyRegen", false], ["radius", "#unitRadius", false],
+      ["sight", "#unitSight", true], ["food", "#unitFood", true],
+      ["cost_minerals", "#unitCostMinerals", true],
+      ["cost_vespene", "#unitCostVespene", true],
+    ];
+    for (const [key, selector, integer] of numeric) {
+      const value = numberFromInput(selector, integer);
+      if (value !== undefined) spec[key] = value;
+    }
+    const assets = [];
+    const slots = [
+      ["model", "#unitModelPath", "model_path", "主模型文件"],
+      ["portrait", "#unitPortraitPath", "portrait", "肖像文件"],
+      ["icon", "#unitIconPath", "icon", "图标文件"],
+    ];
+    for (const [key, pathSelector, specKey, label] of slots) {
+      const path = $(pathSelector).value.trim().replace(/\//g, "\\");
+      const file = state.unitFiles[key];
+      if (path) {
+        spec[specKey] = path;
+        if (file && file.base64) assets.push({ member: path, data_base64: file.base64 });
+      } else if (file && file.base64) {
+        throw new Error(`已选择${label}，请填写目标路径`);
+      }
+    }
+    try {
+      const skills = JSON.parse($("#unitSkills").value.trim() || "[]");
+      if (!Array.isArray(skills) || !skills.length) throw new Error("必须是非空数组");
+      spec.skills = skills;
+    } catch (e) { throw new Error("技能 JSON 无效: " + e.message); }
+    const upgradeText = $("#unitUpgrade").value.trim();
+    if (upgradeText) {
+      try {
+        spec.upgrade = JSON.parse(upgradeText);
+      } catch (e) { throw new Error("升级 JSON 无效: " + e.message); }
+    }
+    const out = $("#unitOut").value.trim() || `build/visual_editor/unit_${id}.SC2Map`;
+    return {
+      customUnit: spec, assets,
+      name: $("#unitName").value.trim() || undefined,
+      out,
+    };
+  }
+
+  async function parseUnitBrief() {
+    const brief = $("#unitBrief").value.trim();
+    if (!brief) { toast("请输入单位自然语言描述", true); return; }
+    try {
+      const data = await api("/api/unit/parse", { brief });
+      const spec = data.spec || {};
+      const setValue = (selector, value) => {
+        const node = $(selector);
+        if (!node) return;
+        node.value = (value === null || value === undefined || value === "") ? "" : String(value);
+      };
+      setValue("#unitId", spec.id);
+      setValue("#unitParent", spec.parent);
+      setValue("#unitModel", spec.model);
+      setValue("#unitAttachModel", spec.attach_model);
+      if ($("#unitMountMode") && spec.mount_mode) $("#unitMountMode").value = spec.mount_mode;
+      const numericPairs = [
+        ["#unitScale", "scale"], ["#unitScaleX", "scale_x"], ["#unitScaleY", "scale_y"],
+        ["#unitScaleZ", "scale_z"], ["#unitLife", "life"], ["#unitSpeed", "speed"],
+        ["#unitArmor", "armor"], ["#unitShields", "shields"],
+        ["#unitShieldRegen", "shield_regen"], ["#unitLifeRegen", "life_regen"],
+        ["#unitEnergy", "energy"], ["#unitEnergyRegen", "energy_regen"],
+        ["#unitRadius", "radius"], ["#unitSight", "sight"], ["#unitFood", "food"],
+        ["#unitCostMinerals", "cost_minerals"], ["#unitCostVespene", "cost_vespene"],
+      ];
+      for (const [selector, key] of numericPairs) setValue(selector, spec[key]);
+      setValue("#unitModelPath", spec.model_path);
+      setValue("#unitPortraitPath", spec.portrait);
+      setValue("#unitIconPath", spec.icon);
+      setValue("#unitSkills", JSON.stringify(spec.skills || [], null, 2));
+      setValue("#unitUpgrade", spec.upgrade ? JSON.stringify(spec.upgrade, null, 2) : "");
+      const out = $("#unitOut");
+      if (out && /^build\/visual_editor\/unit_.*\.SC2Map$/.test(out.value.trim())) {
+        out.value = `build/visual_editor/unit_${spec.id}.SC2Map`;
+      }
+      $("#unitSummary").textContent = `已按自然语言回填：${spec.id} · parent=${spec.parent} · 技能 ${(spec.skills || []).length}（模型/图标文件可选择导入）`;
+      $("#unitPreviewLog").textContent = JSON.stringify(spec, null, 2);
+      toast("已解析并回填单位表单");
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function previewUnit() {
+    try {
+      const payload = collectUnitPayload();
+      const data = await api("/api/unit/preview", payload);
+      const assets = (data.spec.assets || []).map((item) =>
+        `${item.member} (${item.size} 字节)`);
+      $("#unitSummary").innerHTML = `<div><strong>${escapeHtml(data.spec.id)}</strong> · parent=${escapeHtml(data.spec.parent)} · 技能 ${data.counts.skills} · 操作 ${data.counts.operations}</div>` +
+        `<div class="muted">属性：${escapeHtml(Object.entries(data.stats).map(([k, v]) => `${k}=${v}`).join(" · "))}</div>` +
+        `<div class="muted">导入资产：${assets.length ? escapeHtml(assets.join("；")) : "无"}</div>`;
+      $("#unitPreviewLog").textContent = [
+        "== UnitData.xml ==", data.unitXml || "（无）", "",
+        "== ModelData.xml ==", data.modelXml || "（无）", "",
+        "== ActorData.xml ==", data.actorXml || "（无）", "",
+        "操作成员:", ...data.operations,
+      ].join("\n");
+      toast("单位 Spec 预览已更新");
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function buildUnit() {
+    let payload;
+    try { payload = collectUnitPayload(); } catch (e) { toast(e.message, true); return; }
+    const button = $("#unitBuildBtn");
+    state.sync.mutation = true;
+    if (button) button.disabled = true;
+    try {
+      const info = await api("/api/unit/build", payload);
+      state.selected = null;
+      state.selectedTrigger = null;
+      state.zoom = 1; state.panX = 0; state.panY = 0;
+      setInfo(info);
+      const plan = info.generatedPlan || {};
+      const unit = plan.unit || {};
+      $("#unitPreviewLog").textContent =
+        `生成完成：${unit.id || "?"} · parent=${unit.parent || "?"}\n` +
+        `资产：${(unit.assets || []).join("；") || "无"}\n` +
+        `Bank：${plan.bank || "?"}\n输出：${plan.output || info.current}`;
+      $("#unitSummary").textContent = `已生成并打开 ${plan.output || info.current}`;
+      $("#unitDialog").classList.add("hidden");
+      toast("单位地图已生成并打开");
+    } catch (e) { toast(e.message, true); }
+    finally { state.sync.mutation = false; if (button) button.disabled = false; }
+  }
+
+  function openUnitDialog() {
+    state.unitFiles = {};
+    const summary = $("#unitSummary");
+    if (summary) summary.textContent = "点击「预览」查看归一化 Spec、属性与生成的 Catalog 片段。";
+    const log = $("#unitPreviewLog");
+    if (log) log.textContent = "";
+    $("#unitDialog").classList.remove("hidden");
   }
 
   // ---------- GameData Catalog / Assets panel ----------
@@ -2256,6 +2593,20 @@
     const objectSearch = $("#objectSearch");
     if (objectSearch) objectSearch.oninput = () => { state.objectQuery = objectSearch.value; updateObjectList(); };
     $("#logicBtn").onclick = openLogic;
+    $("#unitBtn").onclick = openUnitDialog;
+    $("#unitParseBtn").onclick = parseUnitBrief;
+    $("#unitPreviewBtn").onclick = previewUnit;
+    $("#unitBuildBtn").onclick = buildUnit;
+    bindUnitFile("model", "#unitModelFile", "#unitModelPath", "Models");
+    bindUnitFile("portrait", "#unitPortraitFile", "#unitPortraitPath", "Portraits");
+    bindUnitFile("icon", "#unitIconFile", "#unitIconPath", "Textures");
+    $("#unitId").addEventListener("input", () => {
+      const id = $("#unitId").value.trim() || "AgentDeepBeast";
+      const out = $("#unitOut");
+      if (!out.value.trim() || /^build\/visual_editor\/unit_.*\.SC2Map$/.test(out.value.trim())) {
+        out.value = `build/visual_editor/unit_${id}.SC2Map`;
+      }
+    });
     $("#dataBtn").onclick = openData;
     $$("[data-datatab]").forEach((btn) => {
       btn.onclick = () => switchDataTab(btn.dataset.datatab);
@@ -2296,6 +2647,7 @@
     $("#nativeCloseBtn").onclick = closeNative;
     $("#nativeReloadBtn").onclick = reloadNative;
     $("#nativeRefreshBtn").onclick = refreshNative;
+    $("#nativeWritebackBtn").onclick = writebackNative;
     const nativeCloseX = document.querySelector('[data-close="nativeDialog"]');
     if (nativeCloseX) nativeCloseX.addEventListener("click", stopNativePoll);
     $("#uiBtn").onclick = async () => {
@@ -2559,6 +2911,7 @@
 
   const COMMANDS = [
     { label: "AI 生成 Mod（自然语言）", shortcut: "", run: () => $("#aiBtn").click() },
+    { label: "单位深度定制（模型/图标导入）", shortcut: "", run: () => $("#unitBtn").click() },
     { label: "游戏内 UI 设计", shortcut: "", run: () => $("#uiBtn").click() },
     { label: "单位/技能逻辑图", shortcut: "", run: () => $("#logicBtn").click() },
     { label: "数据/资产面板（GameData / Assets）", shortcut: "", run: () => $("#dataBtn").click() },

@@ -923,11 +923,13 @@ def validate_plan(plan: dict) -> None:
             if op.get("op") not in ("xml_set", "xml_remove", "add", "replace"):
                 raise ValueError("gamedata 操作 %d 类型不支持: %r" % (number, op.get("op")))
             member = str(op.get("member") or r"Base.SC2Data\GameData\UnitData.xml")
-            if member not in allowed and not re.match(
-                    r"^Assets\\Sounds\\[A-Za-z0-9_]{2,64}\.wav$", member):
+            if (member not in allowed
+                    and not re.match(r"^Assets\\Sounds\\[A-Za-z0-9_]{2,64}\.wav$", member)
+                    and not custom_unit_editor.EMBED_ASSET_RE.fullmatch(member)):
                 raise ValueError("gamedata 操作 %d 只允许 UnitData/AbilData/EffectData/"
                                  "ActorData/ModelData/ButtonData/SoundData/BehaviorData/"
-                                 "UpgradeData/UserData/GameData.xml 或 "
+                                 "UpgradeData/UserData/GameData.xml、"
+                                 "Assets\\Models|Portraits|Textures\\*.m3|dds 或 "
                                  "Assets\\Sounds\\*.wav" % number)
     if plan.get("mode") == "custom_unit":
         spec = custom_unit_editor.normalize_spec(plan.get("custom_unit") or {})

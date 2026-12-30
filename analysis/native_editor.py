@@ -2,6 +2,8 @@
 """启动并截取真实 SC2Editor_x64 窗口（只操作本会话启动的进程）。"""
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -34,6 +36,24 @@ class NativeEditorSession:
         self.started = 0.0
         self.shot_path: Path | None = None
         self.uid = "s2_cn"
+        self.base_path: Path | None = None
+        self.copy_sha: str | None = None
+        self.session_id = ""
+        self.session_revision = 0
+        self.sync_notice = ""
+        self.auto_sync = True
+
+    @staticmethod
+    def _file_sha(path: Path | None) -> str | None:
+        if path is None or not Path(path).is_file():
+            return None
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    def _copy_changed_locked(self) -> bool:
+        if self.copy_sha is None or self.copy_path is None:
+            return False
+        current = self._file_sha(self.copy_path)
+        return current is not None and current != self.copy_sha
 
     @staticmethod
     def _titles_for_pid(pid: int) -> list[tuple[int, str]]:
@@ -98,10 +118,18 @@ class NativeEditorSession:
                 "editor": str(EDITOR),
                 "elapsed": round(time.time() - self.started, 1) if self.started else 0,
                 "hasShot": bool(self.shot_path and self.shot_path.is_file()),
+                "copyChanged": self._copy_changed_locked(),
+                "copySha": self._file_sha(self.copy_path) if self.copy_path else None,
+                "sessionId": self.session_id,
+                "sessionRevision": self.session_revision,
+                "syncNotice": self.sync_notice,
+                "autoSync": self.auto_sync,
+                "base": str(self.base_path) if self.base_path else None,
             }
 
     def open(self, map_path: str | os.PathLike[str], *,
-             editor_path: str | None = None, uid: str = "s2_cn", timeout: float = 180.0) -> dict:
+             editor_path: str | None = None, uid: str = "s2_cn", timeout: float = 180.0,
+             session_id: str = "", session_revision: int = 0) -> dict:
         if os.name != "nt":
             raise NativeEditorError("原生编辑器仅支持 Windows")
         with self.lock:
@@ -128,8 +156,17 @@ class NativeEditorSession:
             workdir.mkdir(parents=True, exist_ok=True)
             copy = workdir / source.name
             shutil.copyfile(source, copy)
+            base_dir = self.build_root / "native" / token
+            base_dir.mkdir(parents=True, exist_ok=True)
+            base = base_dir / "base.SC2Map"
+            shutil.copyfile(source, base)
             self.source_path = source
             self.copy_path = copy
+            self.base_path = base
+            self.copy_sha = self._file_sha(copy)
+            self.session_id = session_id
+            self.session_revision = int(session_revision or 0)
+            self.sync_notice = ""
             self.uid = uid or "s2_cn"
             self.hwnd = 0
             self.titles = []
@@ -396,3 +433,122 @@ class NativeEditorSession:
             self.message = "原生编辑器已关闭"
             self.process = None
         return self.status()
+
+    def mark_synced(self, *, session_id: str | None = None,
+                    session_revision: int | None = None) -> None:
+        with self.lock:
+            if self.copy_path is not None and self.copy_path.is_file() and self.base_path is not None:
+                self.base_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(self.copy_path, self.base_path)
+                self.copy_sha = self._file_sha(self.copy_path)
+            if session_id is not None:
+                self.session_id = session_id
+            if session_revision is not None:
+                self.session_revision = int(session_revision)
+            self.sync_notice = ""
+
+    def reopen_current(self, map_path: str | os.PathLike[str], *,
+                       editor_path: str | None = None, uid: str = "s2_cn",
+                       timeout: float = 180.0, session_id: str = "",
+                       session_revision: int = 0) -> dict:
+        with self.lock:
+            if self._alive():
+                self.close()
+                time.sleep(0.5)
+            return self.open(map_path, editor_path=editor_path, uid=uid,
+                             timeout=timeout, session_id=session_id,
+                             session_revision=session_revision)
+
+
+def _visible_members(editor) -> dict[str, bytes]:
+    return {member: editor.read(member) for member in editor.members
+            if not member.startswith("(")}
+
+
+def merge_native_copy(base_path: str | os.PathLike[str],
+                      web_path: str | os.PathLike[str],
+                      native_path: str | os.PathLike[str],
+                      out_path: str | os.PathLike[str], *,
+                      strategy: str = "auto") -> dict:
+    """以 base=原生快照打开时版本，对原生编辑器另存副本与网页工作副本做成员级三方合并。"""
+    from editor_agent import AgentMapEditor
+    if strategy not in ("auto", "prefer_native", "prefer_web"):
+        raise NativeEditorError("strategy 必须是 auto/prefer_native/prefer_web")
+    base_file = Path(base_path)
+    web_file = Path(web_path)
+    native_file = Path(native_path)
+    out = Path(out_path)
+    for label, path in (("base", base_file), ("web", web_file), ("native", native_file)):
+        if not path.is_file():
+            raise NativeEditorError(f"{label} 地图不存在: {path}")
+    try:
+        with AgentMapEditor(base_file) as editor:
+            base_members = _visible_members(editor)
+        with AgentMapEditor(web_file) as editor:
+            web_members = _visible_members(editor)
+        with AgentMapEditor(native_file) as editor:
+            native_members = _visible_members(editor)
+    except Exception as exc:
+        raise NativeEditorError(f"读取地图成员失败（可能仍在保存中）: {exc}")
+    names = sorted(set(base_members) | set(web_members) | set(native_members))
+    merged: dict[str, bytes | None] = {}
+    conflicts = []
+    native_changed_members = []
+    web_changed_members = []
+    for name in names:
+        base_data = base_members.get(name)
+        web_data = web_members.get(name)
+        native_data = native_members.get(name)
+        web_changed = web_data != base_data
+        native_changed = native_data != base_data
+        if web_changed:
+            web_changed_members.append(name)
+        if native_changed:
+            native_changed_members.append(name)
+        if not native_changed:
+            value = web_data
+        elif not web_changed or native_data == web_data:
+            value = native_data
+        else:
+            if strategy == "prefer_native":
+                value = native_data
+            elif strategy == "prefer_web":
+                value = web_data
+            else:
+                conflicts.append(name)
+                value = web_data
+        merged[name] = value
+    if conflicts:
+        raise NativeEditorError(
+            "合并冲突（网页与原生副本都修改了同一成员）: " + ", ".join(conflicts[:12])
+            + "；请改用 prefer_native 或 prefer_web 策略")
+    operations = []
+    changed_members = []
+    for name in names:
+        current = web_members.get(name)
+        target = merged.get(name)
+        if current == target:
+            continue
+        changed_members.append(name)
+        if target is None:
+            operations.append({"op": "remove", "member": name})
+        elif current is None:
+            operations.append({"op": "add", "member": name,
+                               "data_base64": base64.b64encode(target).decode("ascii")})
+        else:
+            operations.append({"op": "replace", "member": name,
+                               "data_base64": base64.b64encode(target).decode("ascii")})
+    if not operations:
+        return {"changed": False, "operations": 0, "conflicts": [],
+                "nativeChangedMembers": native_changed_members,
+                "webChangedMembers": web_changed_members,
+                "strategy": strategy, "changedMembers": []}
+    try:
+        with AgentMapEditor(web_file) as editor:
+            editor.apply_plan({"operations": operations}, out)
+    except Exception as exc:
+        raise NativeEditorError(f"回写合并到网页地图失败: {exc}")
+    return {"changed": True, "operations": len(operations), "conflicts": [],
+            "nativeChangedMembers": native_changed_members,
+            "webChangedMembers": web_changed_members,
+            "strategy": strategy, "changedMembers": changed_members}

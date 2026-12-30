@@ -23,7 +23,7 @@ for path in (PROJ / "analysis", PROJ / "analysis" / "gui"):
 
 import vibe_editor  # noqa: E402
 
-SERVER_INFO = {"name": "sc2-vibe", "version": "1.67.0"}
+SERVER_INFO = {"name": "sc2-vibe", "version": "1.69.0"}
 PROTOCOL_VERSION = "2024-11-05"
 EDITOR_URL = os.environ.get("SC2_VIBE_EDITOR_URL", "http://127.0.0.1:8765").rstrip("/")
 
@@ -337,14 +337,27 @@ def call_tool(name: str, arguments: dict) -> dict:
                 "actions": ["add_trigger", "rename_trigger", "remove_trigger",
                             "add_variable", "remove_variable", "add_function",
                             "remove_function", "add", "remove"],
-                "authoring": "字面量/变量/触发器引用参数；自定义 Action/Function 节点；"
-                             "Function 自动 Return",
+                "authoring": "字面量/变量/触发器引用/嵌套函数表达式参数"
+                             "（call_expression 递归，如 IntToString(变量)）；"
+                             "自定义 Action/Function 节点；Function 自动 Return",
                 "mapscript_modes": ["regenerate", "xml-only", "overwrite"],
                 "custom_mapscript": "info.mapScriptCustom 检测；默认仅触发器 XML，"
                                     "覆盖自定义 MapScript 需显式 mapScriptMode=overwrite",
                 "evidence": "build/visual_editor/trigger_ui_result.json / "
                             "p0_trigger_ui_result.json / trigger_graph_enhanced.png / "
                             "trigger_lib_dialog.png / p0_two_load_verify_result.json",
+            },
+            "native_writeback_sync": {
+                "writeback": "POST /api/native/writeback {strategy: auto|prefer_native|prefer_web}；"
+                             "成员级三方合并（base=打开快照/原生副本/网页），冲突可显式择一",
+                "auto_sync": "网页 revision 变化且原生副本干净时自动重载原生编辑器；"
+                             "原生副本保存后网页无改动时自动回写（watcher + /api/sync）",
+                "evidence": "build/visual_editor/v169_backend_tests.out / v169_ui_result.json",
+            },
+            "unit_brief_parse": {
+                "api": "POST /api/unit/parse {brief} -> 归一化 custom_unit spec",
+                "ui": "单位定制对话框自然语言输入 + 解析并填充",
+                "evidence": "build/visual_editor/unit_brief_parse.png / v169_ui_result.json",
             },
             "editor_sync": {
                 "trigger": "sc2_vibe_apply / sc2_vibe_run 写图成功后 POST /api/mcp/notify",
@@ -355,10 +368,21 @@ def call_tool(name: str, arguments: dict) -> dict:
                 "evidence": "build/visual_editor/sync_e2e_result.json / sync_ui_result.json",
             },
             "custom_unit_assets": {
-                "fields": ["model_path", "portrait", "icon", "scale"],
+                "fields": ["model_path", "portrait", "icon", "scale",
+                           "scale_x", "scale_y", "scale_z"],
                 "model_data": "Assets\\Models\\*.m3 -> CModel + CActorUnit "
                               "Model/PortraitModel/UnitIcon",
-                "scale": "CModel ScaleMin/ScaleMax",
+                "scale": "CModel ScaleMin/ScaleMax（支持三轴）",
+                "assets": "custom_unit.assets=[{member,data_base64|source_path}] "
+                          "内嵌 .m3/.dds 字节，随地图与运行时 mod 打包；单项≤32MB 总≤64MB",
+                "deep_stats": ["armor", "shields", "shield_regen",
+                               "shield_regen_delay", "life_regen", "energy",
+                               "energy_regen", "radius", "sight", "food",
+                               "cost_minerals", "cost_vespene"],
+                "ui": "visual_editor 单位定制对话框 + /api/unit/preview|build",
+                "evidence": "build/visual_editor/unit_ui_result.json / "
+                            "unit_designer_preview.png / unit_ui_deep.SC2Map / "
+                            "unit_deep_verify_result.json (passed=True/two_loads=True)",
             },
             "custom_unit_skills": {
                 "max_skills": 4,

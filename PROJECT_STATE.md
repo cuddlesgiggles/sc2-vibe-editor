@@ -3933,3 +3933,35 @@ v1.23.0 已补神器能量三技能）。
   `SoundData.xml` + `CSound:AgentTone` + WAV 引用 + `Preload.xml` 校验 ok。
 - 证据：`build/visual_editor/p1_ui_result.json`、`p1_data_assets_ui.png`；
   全量回归 207/207；版本 1.67.0。
+
+### v1.68.0（2026-12-29）：单位深度定制 + 模型/图标导入
+
+- `custom_unit` 扩展属性：armor/shields/shield_regen/shield_regen_delay/life_regen/
+  energy/energy_regen/radius/sight/food/cost_minerals/cost_vespene/scale_x|y|z；
+  UnitData/ModelData 对应字段写入；brief 可识别常用属性短语。
+- `custom_unit.assets` 内嵌 `.m3/.dds`（data_base64/source_path，单项≤32MB/总≤64MB），
+  随 `plan.gamedata` 打包进地图与运行时 mod；`validate_plan` 允许对应资产操作。
+- 可视化编辑器新增「单位定制」对话框（属性表单 + 模型/肖像/图标导入 + 技能/升级 JSON +
+  `/api/unit/preview` + `/api/unit/build`）；证据 `build/visual_editor/unit_ui_result.json`、
+  `unit_designer_preview.png`、`unit_ui_deep.SC2Map`；真机两轮验收
+  `unit_deep_verify_result.json` / `unit_deep_verify_screen.png`
+  （passed=True/two_loads=True，Bank VibeCustomUnit）；全量回归 208/208；版本 1.68.0。
+
+### v1.69.0（2026-12-29）：原生回写/自动同步 + brief 回填 + 嵌套表达式 GUI
+
+- 原生编辑器：`NativeEditorSession` 保存 base/副本 SHA；`merge_native_copy` 成员级三方合并
+  （auto 冲突报错/prefer_native/prefer_web）；`POST /api/native/writeback` + 前端回写按钮/策略；
+  `STORE.sync_native()` 自动重载（网页改动）与自动回写（原生保存且网页未变），冲突提示。
+- 单位定制：`POST /api/unit/parse` + 对话框「解析并填充」自然语言回填表单。
+- 触发器：嵌套函数表达式 `call_expression` 递归创建嵌套 FunctionCall，前端「函数表达式」模式。
+- 真机闭环（2026-12-29）：真实 `SC2Editor_x64.exe` 打开测试副本，经 `Map Properties`
+  改名并执行保存（菜单 id=15），验证两条链路：
+  ①生产 watcher 自动回写（`v169_real_auto_result.json`：历史「原生编辑器自动回写（7 项）」，
+  `DocInfo/Name` 与网页 metadata 同步，`copyChanged=false`）；
+  ②UI 点击「回写改动」按钮（`v169_native_ui_result.json`：边缘 headless 点击，
+  toast「原生编辑器改动已回写网页」、提示「已回写 7 个成员（策略 auto）」、
+  历史「原生编辑器回写（7 项）」、0 console error，截图 `v169_native_ui_after_writeback.png`）。
+  修复回写成功提示被状态轮询立即清空的 UI 问题；按钮测试为确定性关闭该测试实例的自动
+  `sync_native`（自动链路由 ① 单独覆盖）。
+- 证据：`build/visual_editor/v169_ui_result.json`、`unit_brief_parse.png`、
+  `trigger_nested_expr.png`；新增 3 项单测；全量回归 211/211；版本 1.69.0。

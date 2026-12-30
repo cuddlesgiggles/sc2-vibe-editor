@@ -2822,6 +2822,298 @@ class VisualEditorTests(unittest.TestCase):
         finally:
             shutil.rmtree(session.workdir, ignore_errors=True)
 
+    def test_custom_unit_deep_stats_and_model_import(self):
+        import base64
+        import struct
+        import custom_unit_editor
+        import visual_editor
+
+        def make_dds(width=4, height=4):
+            header = bytearray(b"DDS ")
+            header += struct.pack("<I", 124)
+            header += struct.pack("<I", 0x00081007)
+            header += struct.pack("<II", height, width)
+            header += struct.pack("<I", width * 4)
+            header += struct.pack("<I", 0) + struct.pack("<I", 0)
+            header += b"\x00" * 44
+            header += struct.pack("<I", 32) + struct.pack("<I", 0x41)
+            header += b"\x00" * 4 + struct.pack("<I", 32)
+            header += struct.pack("<IIII", 0x00FF0000, 0x0000FF00,
+                                  0x000000FF, 0xFF000000)
+            header += struct.pack("<I", 0x1000) + b"\x00" * 16
+            return bytes(header) + bytes([30, 120, 220, 255]) * (width * height)
+
+        model_bytes = b"MD34" + b"\x00" * 32
+        portrait_bytes = b"MD34" + b"\x01" * 32
+        dds_bytes = make_dds()
+        assets = [
+            {"member": r"Assets\Models\DeepBeast.m3",
+             "data_base64": base64.b64encode(model_bytes).decode("ascii")},
+            {"member": r"Assets\Portraits\DeepBeastPortrait.m3",
+             "data_base64": base64.b64encode(portrait_bytes).decode("ascii")},
+            {"member": r"Assets\Textures\deep_icon.dds",
+             "data_base64": base64.b64encode(dds_bytes).decode("ascii")},
+        ]
+        raw_spec = {
+            "id": "AgentDeepBeast", "parent": "Ultralisk",
+            "model_path": r"Assets\Models\DeepBeast.m3",
+            "portrait": r"Assets\Portraits\DeepBeastPortrait.m3",
+            "icon": r"Assets\Textures\deep_icon.dds",
+            "scale": 1.5, "scale_x": 1.5, "scale_y": 2.0, "scale_z": 1.2,
+            "life": 2222, "speed": 3.4, "armor": 7, "shields": 450,
+            "shield_regen": 3.5, "shield_regen_delay": 1.5,
+            "life_regen": 2.5, "energy": 120, "energy_regen": 4,
+            "radius": 1.25, "sight": 12, "food": 5,
+            "cost_minerals": 250, "cost_vespene": 125,
+            "skills": [{"type": "damage", "damage": 90}, {"type": "slow"}],
+            "assets": assets,
+        }
+        normalized = custom_unit_editor.normalize_spec(raw_spec)
+        self.assertEqual(7, normalized["armor"])
+        self.assertEqual(450, normalized["shields"])
+        self.assertEqual(3.5, normalized["shield_regen"])
+        self.assertEqual(1.5, normalized["shield_regen_delay"])
+        self.assertEqual(2.5, normalized["life_regen"])
+        self.assertEqual(120, normalized["energy"])
+        self.assertEqual(4, normalized["energy_regen"])
+        self.assertEqual(1.25, normalized["radius"])
+        self.assertEqual(12, normalized["sight"])
+        self.assertEqual(5, normalized["food"])
+        self.assertEqual(250, normalized["cost_minerals"])
+        self.assertEqual(125, normalized["cost_vespene"])
+        self.assertEqual((1.5, 2.0, 1.2),
+                         (normalized["scale_x"], normalized["scale_y"],
+                          normalized["scale_z"]))
+        self.assertEqual(3, len(normalized["assets"]))
+        ops = custom_unit_editor.gamedata_operations(normalized)["operations"]
+        unit_xml = next(op["text"] for op in ops
+                        if op["member"].endswith("UnitData.xml"))
+        for tag, value in (("LifeArmor", "7"), ("LifeArmorLevel", "7"),
+                           ("ShieldsStart", "450"), ("ShieldsMax", "450"),
+                           ("ShieldRegenDelay", "1.500"),
+                           ("ShieldRegenRate", "3.500"),
+                           ("LifeRegenRate", "2.5000"),
+                           ("EnergyStart", "120"), ("EnergyMax", "120"),
+                           ("EnergyRegenRate", "4.0000"),
+                           ("Radius", "1.2500"), ("Sight", "12"),
+                           ("Food", "5")):
+            self.assertIn(f'<{tag} value="{value}"/>', unit_xml)
+        self.assertIn('<CostResource index="Minerals" value="250"/>', unit_xml)
+        self.assertIn('<CostResource index="Vespene" value="125"/>', unit_xml)
+        model_xml = next(op["text"] for op in ops
+                         if op["member"].endswith("ModelData.xml"))
+        self.assertIn('value="1.500000,2.000000,1.200000"', model_xml)
+        embedded = {op["member"]: op.get("data_base64") for op in ops
+                    if op["member"].startswith("Assets\\")}
+        self.assertEqual(base64.b64encode(model_bytes).decode("ascii"),
+                         embedded[r"Assets\Models\DeepBeast.m3"])
+        self.assertEqual(base64.b64encode(portrait_bytes).decode("ascii"),
+                         embedded[r"Assets\Portraits\DeepBeastPortrait.m3"])
+        self.assertEqual(base64.b64encode(dds_bytes).decode("ascii"),
+                         embedded[r"Assets\Textures\deep_icon.dds"])
+        parsed = custom_unit_editor.spec_from_brief(
+            "设计一个自定义单位：雷兽，护甲 5，护盾值 300，能量 100，"
+            "视野 12，人口 4，晶体矿 150，速度 3")
+        self.assertEqual(5, parsed["armor"])
+        self.assertEqual(300, parsed["shields"])
+        self.assertEqual(100, parsed["energy"])
+        self.assertEqual(12, parsed["sight"])
+        self.assertEqual(4, parsed["food"])
+        self.assertEqual(150, parsed["cost_minerals"])
+        with tempfile.TemporaryDirectory() as td:
+            session = visual_editor.VisualEditorSession(SOURCE)
+            built = None
+            try:
+                payload = {
+                    "customUnit": {key: value for key, value in raw_spec.items()
+                                   if key != "assets"},
+                    "assets": assets,
+                    "name": "Deep Unit Test",
+                    "out": str(Path(td) / "deep_unit.SC2Map"),
+                }
+                preview = session.preview_custom_unit(payload)
+                self.assertEqual("AgentDeepBeast", preview["spec"]["id"])
+                self.assertEqual(3, preview["counts"]["assets"])
+                self.assertEqual(3, len(preview["assetMembers"]))
+                self.assertNotIn("data_base64", preview["spec"]["assets"][0])
+                self.assertIn("LifeArmor", preview["unitXml"])
+                self.assertIn("ShieldsMax", preview["unitXml"])
+                built = session.build_custom_unit(payload)
+                info = built.info()
+                self.assertEqual("custom_unit", info["generatedPlan"]["mode"])
+                self.assertEqual("AgentDeepBeast",
+                                 info["generatedPlan"]["unit"]["id"])
+                for asset in assets:
+                    self.assertIn(asset["member"], info["members"])
+                with AgentMapEditor(built.current) as editor:
+                    unit_data = editor.read(
+                        r"Base.SC2Data\GameData\UnitData.xml").decode("utf-8")
+                    self.assertIn('<LifeArmor value="7"/>', unit_data)
+                    self.assertIn('<ShieldsMax value="450"/>', unit_data)
+                    self.assertIn('Assets\\Textures\\deep_icon.dds',
+                                  editor.read(
+                                      r"Base.SC2Data\GameData\ActorData.xml"
+                                  ).decode("utf-8"))
+                    self.assertEqual(model_bytes,
+                                     editor.read(r"Assets\Models\DeepBeast.m3"))
+                    self.assertEqual(dds_bytes,
+                                     editor.read(r"Assets\Textures\deep_icon.dds"))
+            finally:
+                if built is not None:
+                    shutil.rmtree(built.workdir, ignore_errors=True)
+                shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_custom_unit_brief_parse_endpoint(self):
+        import visual_editor
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            data = session.parse_custom_unit_brief(
+                "设计一个雷兽，护甲 5，护盾值 300，能量 100，视野 12，"
+                "人口 4，晶体矿 150，速度 3")
+            spec = data["spec"]
+            self.assertEqual("Ultralisk", spec["parent"])
+            self.assertEqual(5, spec["armor"])
+            self.assertEqual(300, spec["shields"])
+            self.assertEqual(100, spec["energy"])
+            self.assertEqual(12, spec["sight"])
+            self.assertEqual(4, spec["food"])
+            self.assertEqual(150, spec["cost_minerals"])
+            self.assertEqual(3.0, spec["speed"])
+            with self.assertRaisesRegex(visual_editor.VisualEditorError, "未识别"):
+                session.parse_custom_unit_brief("今天天气不错")
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_trigger_nested_expression_gui_payload(self):
+        import visual_editor
+        session = visual_editor.VisualEditorSession(SOURCE)
+        try:
+            trigger_id = session.info()["triggers"][0]["id"]
+            info = session.trigger_action({
+                "action": "add_variable", "name": "Counter", "type": "int",
+                "scope": "global", "initial": "0"})
+            counter = next(v for v in info["triggerVariables"]
+                           if v["name"] == "Counter")
+            info = session.trigger_action({
+                "action": "add_function", "name": "AgentLog", "kind": "Action",
+                "parameters": [{"name": "message", "type": "string"}]})
+            fn = next(f for f in info["triggerFunctions"]
+                      if f["name"] == "AgentLog")
+            info = session.trigger_action({
+                "action": "add", "trigger": trigger_id, "kind": "Action",
+                "source": "custom", "function": fn["id"], "parameters": [""],
+                "parameterExpressions": [{
+                    "kind": "call_expression", "source": "native",
+                    "function": "IntToString", "parameters": [""],
+                    "parameterExpressions": [
+                        {"kind": "variable", "id": counter["id"]}],
+                }],
+            })
+            with AgentMapEditor(session.current) as editor:
+                self.assertEqual("ok", editor.validate(session.current)["mapscript"])
+                script = editor.read("MapScript.galaxy")
+                self.assertIn(b"AgentLog(IntToString(gv_Counter));", script)
+            call = next(c for c in info["triggerCalls"]
+                        if c.get("function_id") == fn["id"])
+            self.assertEqual("function_call",
+                             call["parameters"][0]["expression"]["kind"])
+            nested_id = call["parameters"][0]["expression"]["id"]
+            nested = next(c for c in info["triggerCalls"]
+                          if c["id"] == nested_id)
+            self.assertEqual("IntToString", nested["name"])
+            self.assertEqual({"kind": "variable", "id": counter["id"]},
+                             nested["parameters"][0]["expression"])
+            with self.assertRaisesRegex(visual_editor.VisualEditorError,
+                                        "必须有返回值"):
+                session.trigger_action({
+                    "action": "add", "trigger": trigger_id, "kind": "Action",
+                    "source": "custom", "function": fn["id"],
+                    "parameters": [""],
+                    "parameterExpressions": [{
+                        "kind": "call_expression", "source": "native",
+                        "function": "UnitClearSelection", "parameters": ["1"],
+                    }],
+                })
+        finally:
+            shutil.rmtree(session.workdir, ignore_errors=True)
+
+    def test_native_writeback_merge_and_auto_sync(self):
+        import hashlib
+        import native_editor
+        import visual_editor
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            source_copy = Path(td) / "src.SC2Map"
+            shutil.copyfile(SOURCE, source_copy)
+            session = visual_editor.VisualEditorSession(source_copy)
+            native = native_editor.NativeEditorSession(Path(td) / "build")
+            base = Path(td) / "base.SC2Map"
+            native_copy = Path(td) / "native.SC2Map"
+            shutil.copyfile(source_copy, base)
+            shutil.copyfile(source_copy, native_copy)
+            native.base_path = base
+            native.copy_path = native_copy
+            native.copy_sha = hashlib.sha256(native_copy.read_bytes()).hexdigest()
+            native.session_id = session.id
+            native.session_revision = session.revision
+            stage = Path(td) / "stage.SC2Map"
+            try:
+                session.data_edit({
+                    "action": "add_field",
+                    "member": r"Base.SC2Data\GameData\ButtonData.xml",
+                    "tag": "CButton", "id": "VoidImmortalShieldRestore",
+                    "fieldTag": "Tooltip", "value": "Web side"})
+                with AgentMapEditor(native_copy) as editor:
+                    editor.set_metadata(stage, name="Native Saved",
+                                        author="Native", description="")
+                os.replace(stage, native_copy)
+                merged = session.apply_native_writeback(native, strategy="auto")
+                self.assertEqual("Native Saved", merged["info"]["metadata"]["name"])
+                detail = session.data_record({
+                    "member": r"Base.SC2Data\GameData\ButtonData.xml",
+                    "tag": "CButton", "id": "VoidImmortalShieldRestore"})
+                self.assertTrue(any(field["tag"] == "Tooltip"
+                                    and field["value"] == "Web side"
+                                    for field in detail["fields"]))
+                self.assertIn("原生编辑器回写",
+                              merged["info"]["history"]["entries"][-1]["label"])
+                self.assertFalse(native._copy_changed_locked())
+                session.update_metadata({"name": "Web Name"})
+                with AgentMapEditor(native_copy) as editor:
+                    editor.set_metadata(stage, name="Native Name",
+                                        author="Native", description="")
+                os.replace(stage, native_copy)
+                with self.assertRaisesRegex(native_editor.NativeEditorError,
+                                            "合并冲突"):
+                    session.apply_native_writeback(native, strategy="auto")
+                forced = session.apply_native_writeback(native, strategy="prefer_native")
+                self.assertEqual("Native Name", forced["info"]["metadata"]["name"])
+                self.assertIn("prefer_native",
+                              forced["info"]["history"]["entries"][-1]["label"])
+                visual_editor.STORE.session = session
+                visual_editor.STORE.events = []
+                status = {
+                    "running": True, "loaded": True, "copyChanged": False,
+                    "sessionId": session.id,
+                    "sessionRevision": session.revision - 1, "copySha": "abc",
+                }
+                with patch.object(visual_editor.NATIVE, "status",
+                                  return_value=status), \
+                        patch.object(visual_editor.NATIVE, "reopen_current") as reopen:
+                    visual_editor.STORE.sync_native()
+                reopen.assert_called_once()
+                args, kwargs = reopen.call_args
+                self.assertEqual(session.current, args[0])
+                self.assertEqual(session.id, kwargs.get("session_id"))
+                self.assertEqual(session.revision, kwargs.get("session_revision"))
+                self.assertTrue(any(
+                    event["tool"] == "native-editor" and "自动重载" in event["message"]
+                    for event in visual_editor.STORE.events))
+            finally:
+                visual_editor.STORE.session = None
+                visual_editor.STORE.events = []
+                shutil.rmtree(session.workdir, ignore_errors=True)
+
     def test_ui_designer_spec_preview_and_build(self):
         import ui_designer
         import visual_editor

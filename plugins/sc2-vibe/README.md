@@ -657,3 +657,23 @@ skills/sc2-vibe-editor/SKILL.md
 - **自定义属性字段编辑**：支持 `AssetArray File` 等非 value 属性读写。
 - **DDS/M3 回归**：合成 DDS 真实解码预览；合成 M3 降级提示与原始字节读取。
 - 证据：`build/visual_editor/p1_ui_result.json`、`p1_data_assets_ui.png`。
+
+## v1.68.0（2026-12-29）
+
+- **单位深度定制**：custom_unit 新增护甲/护盾/护盾回复/生命回复/能量/能量回复/
+  半径/视野/人口/矿气花费/三轴缩放；UnitData/ModelData 对应字段落地。
+- **模型导入**：`custom_unit.assets` 内嵌 `.m3/.dds` 字节，随地图与运行时 mod 打包；
+  可视化「单位定制」对话框支持文件选择、预览 Catalog、一键生成地图。
+- 证据：`build/visual_editor/unit_ui_result.json`、`unit_designer_preview.png`、
+  `unit_ui_deep.SC2Map`；真机两轮验收 `unit_deep_verify_result.json` /
+  `unit_deep_verify_screen.png`（passed=True/two_loads=True）。
+
+## v1.69.0（2026-12-29）
+
+- **原生编辑器回写/合并**：成员级三方合并 + `auto/prefer_native/prefer_web` 冲突策略 +
+  原生面板回写按钮与未回写提示。
+- **自动同步重载**：网页改动自动重载原生编辑器；原生保存且网页无改动自动回写；冲突提示。
+- **单位定制 brief 回填**：`/api/unit/parse` + 对话框解析并填充。
+- **触发器嵌套表达式 GUI**：`call_expression` 递归创建嵌套 FunctionCall，参数支持函数表达式。
+- 证据：`build/visual_editor/v169_ui_result.json`、`unit_brief_parse.png`、
+  `trigger_nested_expr.png`。

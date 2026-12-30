@@ -202,6 +202,9 @@ pre.log {
 .param-row { border: 1px solid var(--stroke); border-radius: 4px; padding: 6px; margin: 5px 0; display: flex; flex-direction: column; gap: 4px; }
 .param-label { font-size: 11px; color: var(--text-dim); }
 .param-row select, .param-row input { font-size: 12px; }
+.nested-call { display: flex; flex-direction: column; gap: 4px; }
+.nested-params { display: flex; flex-direction: column; gap: 2px; }
+.nested-param { padding: 4px; }
 .lib-form { border-top: 1px solid var(--stroke); margin-top: 10px; padding-top: 10px; }
 .lib-form h3, .ui-editor h3 { margin: 0 0 8px; font-size: 13px; color: var(--text-dim); }
 .lib-form button { margin-top: 8px; }
@@ -231,3 +234,13 @@ pre.log {
 .asset-preview .muted { text-align: center; }
 #dataRawXml { width: 100%; font-family: Consolas, monospace; font-size: 11px; }
 #assetRefs { margin-top: 8px; font-size: 11px; }
+
+.unit-editor { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 12px; max-height: 66vh; overflow: auto; }
+.unit-form { min-width: 0; }
+.unit-form .grid2 { margin-bottom: 4px; }
+.unit-form input, .unit-form select { padding: 4px 6px; font-size: 12px; }
+.unit-assets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 8px; }
+.unit-assets input[type="file"] { padding: 3px; font-size: 11px; }
+.unit-preview-box { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.unit-preview-box .log { flex: 1; min-height: 220px; max-height: 54vh; }
+.unit-actions { justify-content: flex-start; }

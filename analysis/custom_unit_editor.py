@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import io
 import math
+from pathlib import Path
 import re
 import struct
 import wave
@@ -25,6 +26,10 @@ from xml.sax.saxutils import escape as _xml
 BANK = "VibeCustomUnit"
 TARGET_UNIT = "Ultralisk"
 TARGET_HP = 20000
+MAX_EMBED_ASSET_BYTES = 32 * 1024 * 1024
+MAX_EMBED_ASSET_TOTAL = 64 * 1024 * 1024
+EMBED_ASSET_RE = re.compile(
+    r"^Assets\\(?:Models|Portraits|Textures)\\[A-Za-z0-9_.-]{2,80}\.(?:m3|dds)$")
 
 PARENTS = {
     "雷兽": "Ultralisk", "ultralisk": "Ultralisk", "牛": "Ultralisk",
@@ -288,6 +293,21 @@ def spec_from_brief(brief: str) -> dict | None:
         "speed": speed, "attach_model": attach, "mount_mode": mount_mode,
         "skills": skills, "ability": ability, "sound": sound,
     }
+    optional_patterns = {
+        "armor": r"护甲\s*(?:是|为|设为|改成)?\s*(\d+)",
+        "shields": r"(?:护盾值|最大护盾|单位护盾)\s*(?:是|为|设为|改成)?\s*(\d+)",
+        "life_regen": r"(?:生命回复|回血)\s*(?:是|为|设为|改成)?\s*([0-9.]+)",
+        "shield_regen": r"(?:护盾回复|护盾恢复)\s*(?:是|为|设为|改成)?\s*([0-9.]+)",
+        "energy": r"(?:能量上限|最大能量|能量值|能量)\s*(?:是|为|设为|改成)?\s*(\d+)",
+        "sight": r"视野\s*(?:是|为|设为|改成)?\s*(\d+)",
+        "food": r"(?:人口|补给)\s*(?:是|为|设为|改成)?\s*(\d+)",
+        "cost_minerals": r"(?:晶体矿|矿)\s*(?:花费|成本)?\s*(?:是|为|设为|改成)?\s*(\d+)",
+        "radius": r"单位半径\s*(?:是|为|设为|改成)?\s*([0-9.]+)",
+    }
+    for key, pattern in optional_patterns.items():
+        matched = re.search(pattern, brief, re.IGNORECASE)
+        if matched:
+            payload[key] = matched.group(1)
     # 升级/精通：伤害、冷却、生命、护甲都可升；没有可升项就静默跳过。
     # 触发词既认显式“升级/精通/觉醒”，也认“20 秒后伤害增加 200”这类自然描述。
     upgrade_hint = any(word in lowered for word in
@@ -410,6 +430,83 @@ def normalize_spec(spec: dict) -> dict:
             r"^Assets\\Textures\\[A-Za-z0-9_.-]{2,80}\.dds$", icon):
         raise ValueError("custom_unit.icon 必须是 Assets\\Textures\\<name>.dds")
     scale = max(0.1, min(20.0, float(spec.get("scale") or 1.0)))
+
+    def optional_number(key: str, lower: float, upper: float,
+                        integer: bool = False):
+        raw = spec.get(key)
+        if raw is None or str(raw).strip() == "":
+            return None
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError("custom_unit.%s 必须是数字" % key)
+        value = max(float(lower), min(float(upper), value))
+        return int(value) if integer else value
+
+    armor = optional_number("armor", 0, 50, True)
+    shields = optional_number("shields", 0, 100000, True)
+    shield_regen = optional_number("shield_regen", 0, 1000)
+    shield_regen_delay = optional_number("shield_regen_delay", 0, 60)
+    life_regen = optional_number("life_regen", 0, 1000)
+    energy = optional_number("energy", 0, 1000, True)
+    energy_regen = optional_number("energy_regen", 0, 1000)
+    radius = optional_number("radius", 0.1, 10)
+    sight = optional_number("sight", 1, 30, True)
+    food = optional_number("food", 0, 100, True)
+    cost_minerals = optional_number("cost_minerals", 0, 100000, True)
+    cost_vespene = optional_number("cost_vespene", 0, 100000, True)
+    scale_x = optional_number("scale_x", 0.1, 20.0) or scale
+    scale_y = optional_number("scale_y", 0.1, 20.0) or scale
+    scale_z = optional_number("scale_z", 0.1, 20.0) or scale
+    raw_assets = spec.get("assets")
+    assets = []
+    seen_assets = set()
+    if raw_assets is not None:
+        if not isinstance(raw_assets, list):
+            raise ValueError("custom_unit.assets 必须是数组")
+        total_size = 0
+        for index, item in enumerate(raw_assets):
+            if not isinstance(item, dict):
+                raise ValueError("custom_unit.assets[%d] 必须是对象" % index)
+            member = str(item.get("member") or item.get("name") or "")
+            member = member.replace("/", "\\").strip()
+            if not EMBED_ASSET_RE.fullmatch(member):
+                raise ValueError(
+                    "custom_unit.assets[%d].member 必须是 Assets\\Models|Portraits\\*.m3 "
+                    "或 Assets\\Textures\\*.dds" % index)
+            key = member.lower()
+            if key in seen_assets:
+                raise ValueError("custom_unit.assets 成员重复: %s" % member)
+            seen_assets.add(key)
+            if item.get("data_base64") is not None:
+                try:
+                    data = base64.b64decode(str(item["data_base64"]), validate=True)
+                except Exception as exc:
+                    raise ValueError(
+                        "custom_unit.assets[%d] data_base64 无效: %s" % (index, exc))
+            elif item.get("source_path"):
+                source = Path(str(item["source_path"]))
+                if not source.is_file():
+                    raise ValueError(
+                        "custom_unit.assets[%d] 文件不存在: %s" % (index, source))
+                if source.stat().st_size > MAX_EMBED_ASSET_BYTES:
+                    raise ValueError("custom_unit.assets[%d] 超过 32MB 上限" % index)
+                data = source.read_bytes()
+            else:
+                raise ValueError(
+                    "custom_unit.assets[%d] 需要 data_base64 或 source_path" % index)
+            if not data:
+                raise ValueError("custom_unit.assets[%d] 内容为空" % index)
+            if len(data) > MAX_EMBED_ASSET_BYTES:
+                raise ValueError("custom_unit.assets[%d] 超过 32MB 上限" % index)
+            total_size += len(data)
+            if total_size > MAX_EMBED_ASSET_TOTAL:
+                raise ValueError("custom_unit.assets 总大小超过 64MB 上限")
+            assets.append({
+                "member": member,
+                "data_base64": base64.b64encode(data).decode("ascii"),
+                "size": len(data),
+            })
     raw_skills = spec.get("skills")
     if raw_skills is None:
         raw_skills = [spec.get("ability") or {}]
@@ -474,10 +571,26 @@ def normalize_spec(spec: dict) -> dict:
         "portrait": portrait,
         "icon": icon,
         "scale": scale,
+        "scale_x": scale_x,
+        "scale_y": scale_y,
+        "scale_z": scale_z,
         "attach_model": spec.get("attach_model") or "",
         "mount_mode": mount_mode,
         "life": max(1, min(100000, int(spec.get("life") or 1000))),
         "speed": max(0.1, min(20.0, float(spec.get("speed") or 2.5))),
+        "armor": armor,
+        "shields": shields,
+        "shield_regen": shield_regen,
+        "shield_regen_delay": shield_regen_delay,
+        "life_regen": life_regen,
+        "energy": energy,
+        "energy_regen": energy_regen,
+        "radius": radius,
+        "sight": sight,
+        "food": food,
+        "cost_minerals": cost_minerals,
+        "cost_vespene": cost_vespene,
+        "assets": assets,
         "sound": sound,
         "skills": skills,
         "ability": skills[0],
@@ -735,12 +848,47 @@ def gamedata_operations(spec: dict) -> dict:
             % (skill["id"], skill["id"], row, column))
         abil_lines.append('    <AbilArray index="%d" Link="%s"/>'
                           % (4 + index, skill["id"]))
+    stat_lines = []
+    if spec.get("armor") is not None:
+        stat_lines.append(f'    <LifeArmor value="{int(spec["armor"])}"/>')
+        stat_lines.append(f'    <LifeArmorLevel value="{int(spec["armor"])}"/>')
+    if spec.get("shields") is not None:
+        stat_lines.append(f'    <ShieldsStart value="{int(spec["shields"])}"/>')
+        stat_lines.append(f'    <ShieldsMax value="{int(spec["shields"])}"/>')
+    if spec.get("shield_regen_delay") is not None:
+        stat_lines.append(
+            f'    <ShieldRegenDelay value="{float(spec["shield_regen_delay"]):.3f}"/>')
+    if spec.get("shield_regen") is not None:
+        stat_lines.append(
+            f'    <ShieldRegenRate value="{float(spec["shield_regen"]):.3f}"/>')
+    if spec.get("life_regen") is not None:
+        stat_lines.append(
+            f'    <LifeRegenRate value="{float(spec["life_regen"]):.4f}"/>')
+    if spec.get("energy") is not None:
+        stat_lines.append(f'    <EnergyStart value="{int(spec["energy"])}"/>')
+        stat_lines.append(f'    <EnergyMax value="{int(spec["energy"])}"/>')
+    if spec.get("energy_regen") is not None:
+        stat_lines.append(
+            f'    <EnergyRegenRate value="{float(spec["energy_regen"]):.4f}"/>')
+    if spec.get("radius") is not None:
+        stat_lines.append(f'    <Radius value="{float(spec["radius"]):.4f}"/>')
+    if spec.get("sight") is not None:
+        stat_lines.append(f'    <Sight value="{int(spec["sight"])}"/>')
+    if spec.get("food") is not None:
+        stat_lines.append(f'    <Food value="{int(spec["food"])}"/>')
+    if spec.get("cost_minerals") is not None:
+        stat_lines.append(
+            f'    <CostResource index="Minerals" value="{int(spec["cost_minerals"])}"/>')
+    if spec.get("cost_vespene") is not None:
+        stat_lines.append(
+            f'    <CostResource index="Vespene" value="{int(spec["cost_vespene"])}"/>')
     unit_xml = f'''<?xml version="1.0" encoding="utf-8"?>
 <Catalog>
   <CUnit id="{unit_id}" parent="{parent}">
     <LifeMax value="{spec["life"]}"/>
     <LifeStart value="{spec["life"]}"/>
     <Speed value="{spec["speed"]:.3f}"/>
+{chr(10).join(stat_lines)}
 {chr(10).join(abil_lines)}
     <CardLayouts index="0">
 {chr(10).join(layout_lines)}
@@ -796,10 +944,12 @@ def gamedata_operations(spec: dict) -> dict:
 </Catalog>'''
     model_entries = []
     if spec.get("model_path"):
+        scale_x = float(spec.get("scale_x") or spec.get("scale") or 1.0)
+        scale_y = float(spec.get("scale_y") or spec.get("scale") or 1.0)
+        scale_z = float(spec.get("scale_z") or spec.get("scale") or 1.0)
         scale_xml = ""
-        if abs(float(spec.get("scale", 1.0)) - 1.0) > 1e-4:
-            scale_value = "%.6f,%.6f,%.6f" % (
-                spec["scale"], spec["scale"], spec["scale"])
+        if max(abs(scale_x - 1.0), abs(scale_y - 1.0), abs(scale_z - 1.0)) > 1e-4:
+            scale_value = "%.6f,%.6f,%.6f" % (scale_x, scale_y, scale_z)
             scale_xml = (f'\n    <ScaleMin value="{scale_value}"/>'
                          f'\n    <ScaleMax value="{scale_value}"/>')
         model_entries.append(
@@ -895,6 +1045,11 @@ def gamedata_operations(spec: dict) -> dict:
             operations.append({
                 "op": "add", "member": sound_file,
                 "data_base64": base64.b64encode(_beep_wav()).decode("ascii")})
+    for asset in spec.get("assets") or []:
+        operations.append({
+            "op": "add", "member": asset["member"],
+            "data_base64": asset["data_base64"],
+        })
     operations.append({"op": "add", "member": r"Base.SC2Data\GameData.xml",
                        "text": includes})
     return {"operations": operations}

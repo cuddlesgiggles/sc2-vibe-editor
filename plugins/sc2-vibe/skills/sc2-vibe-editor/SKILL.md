@@ -641,7 +641,8 @@ artifactLast, leaderboardRows, leaderboardTop, textTags, surrendered, status, ti
   增强节点图显示 `AgentHeal(变量:Counter)` 参数解析、自定义函数/变量区，支持搜索与点击定位。
   编辑入口加会话锁（避免 `/api/info` 并发导致 `WinError 5`）；证据
   `build/visual_editor/trigger_ui_result.json` / `trigger_graph_enhanced.png` /
-  `trigger_lib_dialog.png`。仍需 CLI trigger-plan 的：嵌套函数表达式 GUI、原版编辑器保存真值。
+  `trigger_lib_dialog.png`。v1.69 起参数支持「函数表达式」嵌套调用 GUI（`call_expression`，
+  如 `IntToString(变量)`）；原版编辑器保存通过原生回写/三方合并回写网页。
 - **自定义 MapScript 模式（v1.66）**：`info.mapScriptCustom` 检测自定义脚本；触发器面板
   「MapScript 模式」`regenerate`（默认重生成，自定义图上会被明确拒绝）/`xml-only`
   （仅改 Triggers/TriggerStrings XML，不改 MapScript）/`overwrite`（显式覆盖并重生成，
@@ -666,6 +667,20 @@ artifactLast, leaderboardRows, leaderboardTop, textTags, surrendered, status, ti
   `<Asset path Type=Texture|Sound|Model>`，详情可 `preload_add/preload_remove`；
   字段编辑支持 `AssetArray File` 等自定义属性；DDS 合成图真实解码预览、M3 降级提示回归。
   证据 `build/visual_editor/p1_ui_result.json` / `p1_data_assets_ui.png`。
+- **单位深度定制 + 模型导入（v1.68）**：`custom_unit` 新增 `armor/shields/shield_regen/
+  shield_regen_delay/life_regen/energy/energy_regen/radius/sight/food/cost_minerals/
+  cost_vespene/scale_x/scale_y/scale_z`；`custom_unit.assets=[{member,data_base64|source_path}]`
+  校验并内嵌 `Assets\Models|Portraits\*.m3`、`Assets\Textures\*.dds`（单项≤32MB/总≤64MB），
+  随地图与运行时 mod 打包；可视化「单位定制」对话框（属性表单/模型肖像图标导入/技能升级 JSON/
+  `/api/unit/preview`/`/api/unit/build`）。证据 `build/visual_editor/unit_ui_result.json` /
+  `unit_designer_preview.png` / `unit_ui_deep.SC2Map`。注意：面板/生成不做 .m3 合法性转换，
+  仅按字节打包与路径接线；真实模型需用户提供合法 SC2 .m3。
+- **工作流收尾（v1.69）**：原生编辑器另存改动可 `POST /api/native/writeback` 回写
+  （成员级三方合并，策略 auto/prefer_native/prefer_web，前端「回写改动」按钮+策略选择）；
+  `STORE.sync_native()` 自动同步：网页改动自动重载原生编辑器、原生保存且网页未变自动回写、
+  双方改动提示选择策略；单位定制新增自然语言 brief 解析回填（`/api/unit/parse`）；
+  触发器参数新增「函数表达式」嵌套 GUI（`call_expression` 递归创建嵌套 FunctionCall）。
+  证据 `build/visual_editor/v169_ui_result.json`、`unit_brief_parse.png`、`trigger_nested_expr.png`。
 - 边界：2D 俯视，不是 3D 模型视口；没有原生编辑器保存校验。端到端生成+验证证据
   `build/visual_editor/ai_mod_api.SC2Map` / `cn_v5_ai.png`；v1.62 逻辑图/原生截图
   `cn_v9_logic_graph.png` / `cn_v9_native_editor.png`。

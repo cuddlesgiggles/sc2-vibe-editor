@@ -1044,3 +1044,50 @@ python -m analysis.atmosphere apply <map> <out> --preset char-detail \
   `SoundData.xml` + `CSound:AgentTone` + 引用 WAV，`Preload.xml` 校验 `ok`。
 - 证据：`build/visual_editor/p1_ui_result.json`、`p1_data_assets_ui.png`、
   `full_tests_207.out`；新增 1 项单测；版本 **1.67.0**。
+
+**单位深度定制 + 模型/图标导入（v1.68.0，2026-12-29）**：
+
+- `custom_unit_editor.normalize_spec` 新增属性：`armor`、`shields`、`shield_regen`、
+  `shield_regen_delay`、`life_regen`、`energy`、`energy_regen`、`radius`、`sight`、
+  `food`、`cost_minerals`、`cost_vespene`、`scale_x/scale_y/scale_z`（未填不写，避免覆盖父级）。
+  UnitData 写入 `LifeArmor/LifeArmorLevel/ShieldsStart/ShieldsMax/ShieldRegenDelay/
+  ShieldRegenRate/LifeRegenRate/EnergyStart/EnergyMax/EnergyRegenRate/Radius/Sight/Food/
+  CostResource`；ModelData 支持三轴 ScaleMin/Max；自然语言 brief 可识别护甲/护盾值/能量/
+  视野/人口/花费/速度等。
+- **模型导入**：`custom_unit.assets=[{member, data_base64|source_path}]` 校验
+  `Assets\Models|Portraits\*.m3`、`Assets\Textures\*.dds`，单项≤32MB/总≤64MB；
+  字节随 `plan.gamedata` 打包进地图与 `Mods/AgentVibe_<map>.SC2Components` 运行时 mod，
+  并允许 `vibe_editor.validate_plan` 接收这些资产操作。
+- 可视化编辑器新增 **单位定制** 对话框：完整属性表单、模型/肖像/图标文件选择与目标路径、
+  技能/升级 JSON、`/api/unit/preview` 预览 Catalog 片段、`/api/unit/build` 一键生成并打开。
+- 证据：`build/visual_editor/unit_ui_result.json`（Edge headless 0 error，UnitData ok，
+  深度属性+68B M3+192B DDS 已进地图）、`unit_designer_preview.png`、
+  `unit_ui_deep.SC2Map`；新增 1 项单测；全量回归 **208/208**。
+- 真机两轮验收：深度属性（护甲/护盾/能量/视野/人口/花费/三轴缩放）+ 导入 DDS 图标
+  （`Assets\Textures\deep_verify_icon.dds`）+ 双技能 + 升级，`verify --bank VibeCustomUnit --tries 2`
+  实测 **passed=True / two_loads=True / 两次“已进图”**；证据
+  `build/visual_editor/unit_deep_verify_prepare.json`、`unit_deep_verify_result.json`、
+  `unit_deep_verify_screen.png`。版本 **1.68.0**。
+
+**工作流收尾：原生回写/自动同步 + 单位 brief 回填 + 嵌套表达式 GUI（v1.69.0，2026-12-29）**：
+
+- **原生编辑器回写/合并**：`NativeEditorSession` 保存 base 快照与副本 SHA；新增
+  `merge_native_copy` 成员级三方合并（base=打开时快照 / native 另存副本 / web 工作副本），
+  支持 `auto`（冲突报错列出成员）/`prefer_native`/`prefer_web`；`POST /api/native/writeback`
+  回写为历史快照（可撤销）；原生面板新增「回写改动」按钮与冲突策略选择、未回写提示。
+- **自动同步重载**：`STORE.sync_native()`（watcher + `/api/sync` 驱动）：
+  网页 revision 变化且原生副本干净时自动重载原生编辑器；原生副本保存且网页未变时自动回写
+  并推送事件；双方都有改动时提示选择策略；`/api/native/status` 增加
+  `copyChanged/copySha/sessionId/sessionRevision/syncNotice`。
+- **单位定制 brief 回填**：`POST /api/unit/parse` + 对话框自然语言输入与「解析并填充」，
+  自动填入深度属性/模型路径/技能/升级 JSON。
+- **触发器嵌套表达式 GUI**：后端参数表达式新增 `call_expression`（递归创建嵌套
+  FunctionCall 与参数）；前端参数模式新增「函数表达式」，可选原生/自定义返回值函数并嵌套
+  字面量/变量/触发器参数；节点图显示 `表达式:IntToString(变量:Counter)`。
+- **真机闭环**：真实 SC2Editor 打开副本 → Map Properties 改名 → 保存；实测生产 watcher
+  自动回写（`v169_real_auto_result.json`）与 Edge headless 点击「回写改动」按钮
+  （`v169_native_ui_result.json`，7 个成员回写、toast/提示/历史/网页地图名均更新，0 console
+  error，截图 `v169_native_ui_after_writeback.png`）；并修复回写成功提示被轮询清空的问题。
+- 证据：`build/visual_editor/v169_ui_result.json`（Edge headless 0 error，嵌套调用
+  `AgentLog(IntToString(gv_Counter));` 已写入且 mapscript ok）、`unit_brief_parse.png`、
+  `trigger_nested_expr.png`；新增 3 项单测；版本 **1.69.0**。
